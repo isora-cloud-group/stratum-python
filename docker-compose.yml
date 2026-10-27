@@ -1,0 +1,143 @@
+# ============================================================================
+# STRATUM-PYTHON — Enterprise Python Workload Architecture
+# Python 3.12+ (FastAPI / Django / Celery) Consumer Workload
+# ============================================================================
+#
+# Component ......... python-workload
+# Function .......... Python API / Microservice with sovereign Redis cache
+# Pattern ........... Stratum Sovereign Consumer (Tier 3)
+# Artifact .......... docker-compose.yml
+# Revision .......... 1.0.0
+# Status ............ Production
+#
+# ----------------------------------------------------------------------------
+# ARCHITECTURAL CONTRACT
+# ----------------------------------------------------------------------------
+#   - Network Segmentation: Attached exclusively to `stratum_${TENANT_ORG}_internal`.
+#     Zero access to `stratum_dmz`. Ingress is mediated strictly by the Layer 7
+#     Organization Boundary Client (`stratum-org`).
+#   - Relational Persistence: Connects to `stratum-database-nginx:5432` (PostgreSQL).
+#   - Sovereign In-Memory Cache: Dedicated tenant Redis instance for sessions,
+#     caching, and Celery queues, ensuring complete data sovereignty (ADR-0003).
+# ============================================================================
+
+x-defaults: &defaults
+  restart: always
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+      compress: "true"
+
+name: stratum-app-${TENANT_ORG:-tenant}-python
+
+services:
+
+  # --------------------------------------------------------------------------
+  # 1. Python Application Server (FastAPI / Gunicorn + Uvicorn)
+  # --------------------------------------------------------------------------
+  app:
+    <<: *defaults
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        PYTHON_IMAGE_TAG: ${PYTHON_IMAGE_TAG:-3.12-slim}
+    container_name: stratum-app-${TENANT_ORG:-tenant}-python
+    init: true
+
+    depends_on:
+      redis:
+        condition: service_healthy
+
+    environment:
+      TZ: ${TZ:-America/Bogota}
+      APP_ENV: ${APP_ENV:-production}
+      PORT: 8000
+      PYTHON_ENTRYPOINT: ${PYTHON_ENTRYPOINT:-uvicorn main:app --host 0.0.0.0 --port 8000}
+      TENANT_ORG: ${TENANT_ORG:?TENANT_ORG is required in .env}
+
+      # Persistence via Stratum Boundary Proxy (Split-Horizon)
+      DB_HOST: ${DB_HOST:-stratum-database-nginx}
+      DB_PORT: ${DB_PORT:-5432}
+      DB_DATABASE: ${DB_DATABASE:-${TENANT_ORG:-tenant}_db}
+      DB_USERNAME: ${DB_USERNAME:-${TENANT_ORG:-tenant}_user}
+      DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD required}
+
+      # Dedicated Sovereign Redis Connection
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD required}
+
+    networks:
+      tenant_network:
+        aliases:
+          - python-app
+          - stratum-app-python
+
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+    deploy:
+      resources:
+        limits:
+          cpus: "${PYTHON_CPU_LIMIT:-2.0}"
+          memory: "${PYTHON_MEM_LIMIT:-512M}"
+        reservations:
+          memory: "${PYTHON_MEM_RESERVATION:-128M}"
+
+  # --------------------------------------------------------------------------
+  # 2. Sovereign In-Memory Cache (Redis 7 - Dedicated Tenant Instance)
+  # --------------------------------------------------------------------------
+  redis:
+    <<: *defaults
+    image: redis:7-alpine
+    container_name: stratum-app-${TENANT_ORG:-tenant}-python-redis
+
+    command: >
+      redis-server
+      --requirepass ${REDIS_PASSWORD:?REDIS_PASSWORD required}
+      --maxmemory 256mb
+      --maxmemory-policy allkeys-lru
+      --save ""
+      --appendonly no
+      --protected-mode yes
+
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=32m
+
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+    networks:
+      tenant_network:
+        aliases:
+          - redis
+          - python-redis
+
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD}", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: "384M"
+
+# ----------------------------------------------------------------------------
+# Networks: Attached strictly to the tenant's isolated island network
+# ----------------------------------------------------------------------------
+networks:
+  tenant_network:
+    name: stratum_${TENANT_ORG:-tenant}_internal
+    external: true

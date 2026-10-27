@@ -47,9 +47,11 @@ services:
     container_name: stratum-app-${TENANT_ORG:-tenant}-python
     init: true
 
-    depends_on:
-      redis:
-        condition: service_healthy
+    # --- Local Dev / Staging Port Exposure ---
+    # In Stratum production, ingress is mediated by stratum-org boundary.
+    # For standalone localhost testing without stratum-org, uncomment below:
+    # ports:
+    #   - "8000:8000"
 
     environment:
       TZ: ${TZ:-America/Bogota}
@@ -133,6 +135,9 @@ services:
         limits:
           cpus: "1.0"
           memory: "384M"
+
+    profiles:
+      - standalone
 
 # ----------------------------------------------------------------------------
 # Networks: Attached strictly to the tenant's isolated island network

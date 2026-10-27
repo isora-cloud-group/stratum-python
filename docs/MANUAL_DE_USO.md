@@ -77,10 +77,21 @@ nano .env
 
 ```bash
 # Validar sintaxis
-docker compose config
+### Modo A: Producción Soberana en Stratum (Recomendado)
+En producción, Python se conecta automáticamente al Redis soberano provisto por `stratum-org` y a la base de datos del Core:
 
-# Iniciar contenedor
+```bash
 docker compose up -d --build
+```
+
+*(Si utiliza una imagen pre-compilada desde un registro CI/CD, defina `PYTHON_IMAGE=ghcr.io/org/app:v1` en su `.env` y ejecute `docker compose up -d` sin `--build`).*
+
+### Modo B: Staging / Pruebas Locales Autónomas (`--profile standalone`)
+Si desea probar el servicio en su máquina local sin la isla `stratum-org`:
+1. Descomente la sección `ports:` en `docker-compose.yml` (`- "8000:8000"`).
+2. Ejecute con el perfil `standalone` (levanta un Redis local exclusivo):
+```bash
+docker compose --profile standalone up -d --build
 ```
 
 ---

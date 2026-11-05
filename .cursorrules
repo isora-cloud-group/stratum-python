@@ -2,11 +2,21 @@
 
 # 1. Architectural Guardrails
 - Workload connects ONLY to `stratum_${TENANT_ORG}_internal`.
-- Never attach this container directly to `stratum_dmz` or publish host ports.
-- Database host must point to `stratum-database-nginx`.
-- Redis must point to sovereign local instance `redis`.
-- Keep non-root user `appuser` in Dockerfile.
+- Never attach this container directly to `stratum_dmz` or publish host ports to `0.0.0.0` in production.
+- Production persistence:
+  * PostgreSQL: Relational persistence consumed via split-horizon proxy at `stratum-database-nginx:5432`.
+  * Redis: In-memory cache & Celery queue consumed via sovereign tenant Redis `redis:6379`.
+- Standalone mode:
+  * Emulates persistence locally using Docker Compose profiles (`--profile standalone`) with dedicated PostgreSQL and Redis containers.
+- Execution boundaries:
+  * Non-root `appuser` (UID 1000) execution with home in `/app`.
+  * Multi-stage build without compilers in the production runner stage.
+  * Tini process supervisor handling signal forwarding for graceful shutdown.
+  * Decoupled `worker` container for Celery / RQ background queues.
+  * Enforce `no-new-privileges: true` and `cap_drop: [ALL]`.
+  * Maintain `tmpfs: /tmp` for fast volatile operations.
 
 # 2. Metadata & Licensing
+- Product: Stratum Sovereign Multi-Tenant Architecture (Tier 3 Workload).
 - License: Apache License, Version 2.0 (Apache-2.0).
 - Author: Sandra Gabriela Puerto Torres / Isora Cloud Group.

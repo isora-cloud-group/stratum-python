@@ -1,0 +1,176 @@
+name: Continuous Integration & Verification
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+
+  # --------------------------------------------------------------------------
+  # 1. Compose Specification & Multi-Profile Validation
+  # --------------------------------------------------------------------------
+  validate-compose:
+    name: Docker Compose Specification Validation
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@v4
+
+      - name: Prepare Environment File
+        run: cp .env.example .env
+
+      - name: Validate Default Production Profile
+        run: docker compose config --quiet
+
+      - name: Validate Standalone Profile
+        run: docker compose --profile standalone config --quiet
+
+      - name: Validate Worker Profile
+        run: docker compose --profile worker config --quiet
+
+      - name: Validate All Profiles Combined
+        run: docker compose --profile all config --quiet
+
+      - name: Verify Required Variable Enforcement (TENANT_ORG)
+        run: |
+          sed -i 's/^TENANT_ORG=.*/TENANT_ORG=/' .env
+          if docker compose config >/dev/null 2>&1; then
+            echo "Error: Compose succeeded when TENANT_ORG was empty!"
+            exit 1
+          else
+            echo "Success: Unset required variable properly caught."
+          fi
+
+  # --------------------------------------------------------------------------
+  # 2. Python Unit & API Integration Tests
+  # --------------------------------------------------------------------------
+  python-tests:
+    name: Python Unit Tests & Code Quality
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install Dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r src/requirements.txt
+          pip install pytest httpx
+
+      - name: Run Unit & API Integration Tests
+        run: |
+          pytest tests/ -v
+
+  # --------------------------------------------------------------------------
+  # 3. Docker Image Build & Runtime Smoke Test
+  # --------------------------------------------------------------------------
+  docker-smoke-test:
+    name: Docker Image Build & Runtime Smoke Test
+    runs-on: ubuntu-latest
+    needs: [validate-compose, python-tests]
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Prepare Environment File
+        run: cp .env.example .env
+
+      - name: Build Application Container
+        run: docker compose build app
+
+      - name: Create Isolated Tenant Island Network
+        run: docker network create stratum_tenant_internal
+
+      - name: Boot Standalone Stack
+        run: docker compose --profile standalone up -d
+
+      - name: Wait for Containers to Initialize
+        run: |
+          echo "Waiting for services to become healthy..."
+          for i in $(seq 1 30); do
+            if docker compose --profile standalone exec -T app curl -f -s http://127.0.0.1:8000/ready >/dev/null 2>&1; then
+              echo "Application is READY!"
+              break
+            fi
+            echo "Attempt $i/30: standing by..."
+            sleep 2
+          done
+
+      - name: Execute Live Smoke Tests
+        run: |
+          echo "--- Testing Root Endpoint ---"
+          docker compose --profile standalone exec -T app curl -f -s http://127.0.0.1:8000/
+          echo ""
+
+          echo "--- Testing Health Endpoint ---"
+          docker compose --profile standalone exec -T app curl -f -s http://127.0.0.1:8000/health
+          echo ""
+
+          echo "--- Testing Ready Endpoint ---"
+          docker compose --profile standalone exec -T app curl -f -s http://127.0.0.1:8000/ready
+          echo ""
+
+      - name: Inspect Container Logs on Failure
+        if: failure()
+        run: |
+          docker compose --profile standalone logs
+
+      - name: Tear Down Stack
+        if: always()
+        run: |
+          docker compose --profile standalone down -v
+          docker network rm stratum_tenant_internal || true
+
+  # --------------------------------------------------------------------------
+  # 4. Security Audit & Invariants Verification
+  # --------------------------------------------------------------------------
+  security-audit:
+    name: Security & Architectural Invariants Audit
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@v4
+
+      - name: Verify No Secrets in Git Tracking
+        run: |
+          if git ls-files | grep -E '\.env$|\.key$|\.secret$|\.pem$'; then
+            echo "Error: Sensitive secret files tracked in Git!"
+            exit 1
+          fi
+
+      - name: Verify Zero Host Ports Invariant
+        run: |
+          # Ensure active ports directive is not exposing ports in production
+          if grep -E '^\s+-\s+"[0-9]+:[0-9]+"' docker-compose.yml; then
+            echo "Error: Unbound physical host ports found in docker-compose.yml!"
+            exit 1
+          fi
+
+      - name: Verify Non-Root User in Dockerfile
+        run: |
+          if ! grep -q 'USER appuser' Dockerfile; then
+            echo "Error: Dockerfile does not enforce USER appuser!"
+            exit 1
+          fi
+
+      - name: Verify Linux Capability Dropping
+        run: |
+          if ! grep -q 'cap_drop:' docker-compose.yml || ! grep -q -- '- ALL' docker-compose.yml; then
+            echo "Error: cap_drop: [ALL] missing in docker-compose.yml!"
+            exit 1
+          fi

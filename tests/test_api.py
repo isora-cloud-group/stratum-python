@@ -22,7 +22,7 @@ os.environ["REDIS_PASSWORD"] = "test-redis-password"
 
 try:
     from fastapi.testclient import TestClient
-    from src.main import app, check_database, check_redis
+    from src.main import app, check_database, check_redis, check_celery
     HAS_FASTAPI = True
 except ImportError:
     HAS_FASTAPI = False
@@ -47,6 +47,7 @@ class TestStratumPythonAPI(unittest.TestCase):
         self.assertEqual(data["environment"], "testing")
         self.assertIn("uptime_seconds", data)
         self.assertEqual(data["slogan"], "Isolation by design, not by discipline.")
+        self.assertIn("components", data)
 
     def test_ready_endpoint(self):
         response = self.client.get("/ready")
@@ -64,6 +65,7 @@ class TestStratumPythonAPI(unittest.TestCase):
         self.assertIn("components", data)
         self.assertIn("database", data["components"])
         self.assertIn("cache", data["components"])
+        self.assertIn("worker", data["components"])
 
     @patch("src.main.HAS_PSYCOPG2", False)
     def test_database_check_without_driver(self):
@@ -73,6 +75,11 @@ class TestStratumPythonAPI(unittest.TestCase):
     @patch("src.main.HAS_REDIS", False)
     def test_redis_check_without_driver(self):
         res = check_redis()
+        self.assertEqual(res["status"], "STANDBY")
+
+    @patch("src.main.HAS_CELERY", False)
+    def test_celery_check_without_driver(self):
+        res = check_celery()
         self.assertEqual(res["status"], "STANDBY")
 
 

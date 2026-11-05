@@ -26,6 +26,13 @@ try:
 except ImportError:
     HAS_REDIS = False
 
+try:
+    from celery import Celery
+    HAS_CELERY = True
+except ImportError:
+    HAS_CELERY = False
+    Celery = None
+
 app = FastAPI(
     title="Stratum Python Sovereign Workload",
     description="Enterprise Python 3.12+ runtime for Stratum Multi-Tenant Architecture",
@@ -48,6 +55,24 @@ REDIS_PORT = int(os.getenv("REDIS_PORT", "6379"))
 REDIS_PASSWORD = os.getenv("REDIS_PASSWORD", "")
 
 START_TIME = time.time()
+
+# Background Celery application initialization for worker containers
+if HAS_CELERY and Celery is not None:
+    broker_url = f"redis://:{REDIS_PASSWORD}@{REDIS_HOST}:{REDIS_PORT}/0" if REDIS_PASSWORD else f"redis://{REDIS_HOST}:{REDIS_PORT}/0"
+    celery_app = Celery("main", broker=broker_url, backend=broker_url)
+    celery_app.conf.update(
+        task_serializer="json",
+        accept_content=["json"],
+        result_serializer="json",
+        timezone=os.getenv("TZ", "UTC"),
+        enable_utc=True,
+    )
+
+    @celery_app.task(name="main.ping")
+    def celery_ping():
+        return "pong"
+else:
+    celery_app = None
 
 
 def check_database() -> Dict[str, Any]:
@@ -86,6 +111,12 @@ def check_redis() -> Dict[str, Any]:
         return {"status": "UNREACHABLE", "error": str(exc).split("\n")[0]}
 
 
+def check_celery() -> Dict[str, Any]:
+    if not HAS_CELERY:
+        return {"status": "STANDBY", "detail": "celery package not loaded"}
+    return {"status": "AVAILABLE", "broker": f"{REDIS_HOST}:{REDIS_PORT}"}
+
+
 @app.get("/")
 def root():
     return {
@@ -97,7 +128,12 @@ def root():
         "tenant": TENANT_ORG,
         "environment": APP_ENV,
         "uptime_seconds": round(time.time() - START_TIME, 2),
-        "slogan": "Isolation by design, not by discipline."
+        "slogan": "Isolation by design, not by discipline.",
+        "components": {
+            "database": HAS_PSYCOPG2,
+            "cache": HAS_REDIS,
+            "worker": HAS_CELERY
+        }
     }
 
 
@@ -105,6 +141,7 @@ def root():
 def health(response: Response):
     db_status = check_database()
     redis_status = check_redis()
+    celery_status = check_celery()
 
     # In decoupled microservices, database/redis initialization might occur asynchronously
     is_healthy = db_status.get("status") in ["CONNECTED", "STANDBY"] and \
@@ -120,7 +157,8 @@ def health(response: Response):
         "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "components": {
             "database": db_status,
-            "cache": redis_status
+            "cache": redis_status,
+            "worker": celery_status
         }
     }
 

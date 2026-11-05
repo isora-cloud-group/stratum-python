@@ -47,6 +47,17 @@ jobs:
             echo "Success: Unset required variable properly caught."
           fi
 
+      - name: Verify Required Variable Enforcement (DB_PASSWORD)
+        run: |
+          cp .env.example .env
+          sed -i 's/^DB_PASSWORD=.*/DB_PASSWORD=/' .env
+          if docker compose config >/dev/null 2>&1; then
+            echo "Error: Compose succeeded when DB_PASSWORD was empty!"
+            exit 1
+          else
+            echo "Success: Unset required DB_PASSWORD properly caught."
+          fi
+
   # --------------------------------------------------------------------------
   # 2. Python Unit & API Integration Tests
   # --------------------------------------------------------------------------
@@ -94,7 +105,9 @@ jobs:
         run: docker compose build app
 
       - name: Create Isolated Tenant Island Network
-        run: docker network create stratum_tenant_internal
+        run: |
+          TENANT=$(grep '^TENANT_ORG=' .env | cut -d '=' -f 2)
+          docker network create "stratum_${TENANT:-tenant}_internal"
 
       - name: Boot Standalone Stack
         run: docker compose --profile standalone up -d
@@ -114,15 +127,15 @@ jobs:
       - name: Execute Live Smoke Tests
         run: |
           echo "--- Testing Root Endpoint ---"
-          docker compose --profile standalone exec -T app curl -f -s http://127.0.0.1:8000/
+          docker compose --profile standalone exec -T app curl -f -s http://127.0.0.1:8000/ || { docker compose --profile standalone exec -T app curl -i http://127.0.0.1:8000/; exit 1; }
           echo ""
 
           echo "--- Testing Health Endpoint ---"
-          docker compose --profile standalone exec -T app curl -f -s http://127.0.0.1:8000/health
+          docker compose --profile standalone exec -T app curl -f -s http://127.0.0.1:8000/health || { docker compose --profile standalone exec -T app curl -i http://127.0.0.1:8000/health; exit 1; }
           echo ""
 
           echo "--- Testing Ready Endpoint ---"
-          docker compose --profile standalone exec -T app curl -f -s http://127.0.0.1:8000/ready
+          docker compose --profile standalone exec -T app curl -f -s http://127.0.0.1:8000/ready || { docker compose --profile standalone exec -T app curl -i http://127.0.0.1:8000/ready; exit 1; }
           echo ""
 
       - name: Inspect Container Logs on Failure
@@ -133,8 +146,9 @@ jobs:
       - name: Tear Down Stack
         if: always()
         run: |
+          TENANT=$(grep '^TENANT_ORG=' .env | cut -d '=' -f 2)
           docker compose --profile standalone down -v
-          docker network rm stratum_tenant_internal || true
+          docker network rm "stratum_${TENANT:-tenant}_internal" || true
 
   # --------------------------------------------------------------------------
   # 4. Security Audit & Invariants Verification
@@ -155,7 +169,6 @@ jobs:
 
       - name: Verify Zero Host Ports Invariant
         run: |
-          # Ensure active ports directive is not exposing ports in production
           if grep -E '^\s+-\s+"[0-9]+:[0-9]+"' docker-compose.yml; then
             echo "Error: Unbound physical host ports found in docker-compose.yml!"
             exit 1

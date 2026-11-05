@@ -3,7 +3,7 @@
 
 > *"Isolation by design, not by discipline."*
 >
-> 📖 **[Manual de Operación y Despliegue Paso a Paso](docs/MANUAL_DE_USO.md)**
+> 📖 **[Step-by-Step Operations and Deployment Manual](docs/MANUAL_DE_USO.md)**
 
 [![Platform](https://img.shields.io/badge/Platform-Stratum%20Core%20v2.0-4f46e5?style=for-the-badge&logo=docker&logoColor=white)](https://github.com/isora-cloud-group/stratum-core)
 [![Architect & copyright holder](https://img.shields.io/badge/Architect%20%26%20copyright%20holder-Sandra%20Gabriela%20Puerto%20Torres-f59e0b?style=for-the-badge)](https://www.linkedin.com/in/sandra-puerto/)
@@ -170,67 +170,67 @@ Every feature and policy is controllable from the environment file. Users never 
 
 ### 5.1. Mode A: Production Deployment (Stratum Island Integration)
 
-1. **Aprovisionar la Base de Datos con Stratum-CLI:**
+1. **Provision Relational Database via Stratum-CLI:**
    ```bash
    stratum db create <TENANT_ORG> python-api --engine postgres
    ```
 
-2. **Configurar el Archivo de Entorno:**
+2. **Configure Environment File:**
    ```bash
    cp .env.example .env
    nano .env
    ```
-   Ajuste `TENANT_ORG`, `DB_PASSWORD` y `REDIS_PASSWORD`.
+   Adjust `TENANT_ORG`, `DB_PASSWORD`, and `REDIS_PASSWORD`.
 
-3. **Iniciar los Servicios:**
+3. **Build and Launch Application:**
    ```bash
    docker compose build app
    docker compose up -d
    ```
 
-4. **Publicar la Ruta en la Isla Organizacional:**
+4. **Expose Route Through Organization Router:**
    ```bash
    stratum route add <TENANT_ORG> python-api -d api.example.com -t stratum-app-<TENANT_ORG>-python:8000
    ```
 
-### 5.2. Mode B: Standalone Staging / Pruebas Locales Autónomas (`--profile standalone`)
+### 5.2. Mode B: Standalone Staging / Local Autonomous Testing (`--profile standalone`)
 
-Para ejecutar Python de forma independiente en un entorno local o servidor de pruebas sin dependencias de `stratum-core`:
+To run Python independently on a local workstation or staging server without `stratum-core` infrastructure:
 
-1. **Crear la red del inquilino (si no existe):**
+1. **Create Tenant Network (if not already existing):**
    ```bash
    docker network create stratum_tenant_internal
    ```
 
-2. **Configurar variables:**
+2. **Configure Variables:**
    ```bash
    cp .env.example .env
    ```
-   *(Opcional: descomente `# ports: - "${PYTHON_HOST_PORT:-8000}:8000"` en `docker-compose.yml` para acceder vía localhost:8000).*
+   *(Optional: uncomment `# ports: - "${PYTHON_HOST_PORT:-8000}:8000"` in `docker-compose.yml` for direct host access on localhost:8000).*
 
-3. **Iniciar con el perfil Standalone:**
+3. **Launch with Standalone Profile:**
    ```bash
    docker compose --profile standalone up -d --build
    ```
 
-4. **Verificar el estado:**
+4. **Verify Health:**
    ```bash
    docker compose ps
    ```
-   Confirmará que `app`, `postgres` y `redis` se encuentran en ejecución.
+   Confirms that `app`, `postgres`, and `redis` are running and healthy.
 
 ---
 
 ## 6. Senior Hardening & Scalability Baseline
 
-* **Multi-Stage Builder Sandboxing:** El código de producción se ejecuta en una imagen sin compiladores (`gcc`, `make`, `build-essential`), eliminando herramientas de ataque en caso de intrusión.
-* **Unprivileged Execution:** Se ejecuta bajo el usuario `appuser` (UID 1000) con entorno virtual en `/opt/venv`.
-* **Signal Forwarding via Tini:** El supervisor `tini` captura y retransmite señales POSIX (`SIGTERM`), permitiendo a Uvicorn y Gunicorn drenar conexiones activas sin terminación forzada por timeout de Docker.
-* **Volatile RAM Scratch Space:** Montaje `tmpfs` en `/tmp` (256 MB) con `nosuid,nodev,exec` para almacenamiento volátil sin desgaste en almacenamiento persistente.
+* **Multi-Stage Builder Sandboxing:** Production code runs in a stripped image without compilers (`gcc`, `make`, `build-essential`), eradicating compiler attack surfaces in case of intrusion.
+* **Unprivileged Execution:** Runs strictly under unprivileged `appuser` (UID 1000) with virtual environment located at `/opt/venv`.
+* **Signal Forwarding via Tini:** The `tini` supervisor captures and relays POSIX signals (`SIGTERM`), enabling Uvicorn and Gunicorn to gracefully drain in-flight connections without abrupt Docker timeout kills.
+* **Volatile RAM Scratch Space:** Mounts `tmpfs` at `/tmp` (256 MB) with `nosuid,nodev,exec` for volatile storage without persistent storage wear.
 * **Kernel Sandboxing:**
-  * `no-new-privileges: true` forzado en todos los contenedores.
-  * Todas las capacidades Linux eliminadas (`cap_drop: [ALL]`).
-  * `pids: 200` limitando creación de procesos y mitigando ataques de denegación de servicio (*fork bombs*).
+  * `no-new-privileges: true` enforced on all service containers.
+  * All Linux capabilities dropped (`cap_drop: [ALL]`).
+  * `pids: 200` process limit mitigating fork bomb DoS vectors.
 
 ---
 

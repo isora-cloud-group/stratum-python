@@ -1,5 +1,8 @@
+# Core Stratum-Python runtime dependencies
+# Note: `redis` is retained strictly as a nominative RESP2/RESP3 wire-protocol
+# client for Valkey 8.1 (required by Celery 5.x `redis://` broker/backend).
 fastapi>=0.110.0,<1.0.0
 uvicorn[standard]>=0.28.0,<1.0.0
 psycopg2-binary>=2.9.9,<3.0.0
-redis>=5.0.0,<6.0.0
-celery>=5.3.6,<6.0.0
+redis>=6.4.0,<9.0.0
+celery[redis]>=5.3.6,<6.0.0

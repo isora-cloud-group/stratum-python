@@ -1,0 +1,33 @@
+# Git & CI metadata
+.git
+.gitignore
+.gitattributes
+.github
+.cursorrules
+renovate.json
+
+# Secrets & local environment files (never bake into images)
+.env
+.env.*
+*.key
+*.secret
+*.pem
+
+# Compose descriptors & documentation
+docker-compose*.yml
+docs/
+tests/
+*.md
+!src/README.md
+
+# Python caches & virtual environments
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.venv/
+venv/
+env/
+ENV/
+.coverage
+htmlcov/

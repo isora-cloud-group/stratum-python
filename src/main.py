@@ -6,12 +6,13 @@ Isolation by design, not by discipline.
 =============================================================================
 """
 
+import logging
 import os
-import sys
 import time
-from typing import Dict, Any
+from typing import Any, Dict
+from urllib.parse import quote_plus
+
 from fastapi import FastAPI, Response, status
-from fastapi.responses import JSONResponse
 
 # Optional integrations with graceful fallback
 try:
@@ -33,32 +34,55 @@ except ImportError:
     HAS_CELERY = False
     Celery = None
 
-app = FastAPI(
-    title="Stratum Python Sovereign Workload",
-    description="Enterprise Python 3.12+ runtime for Stratum Multi-Tenant Architecture",
-    version="2.0.0",
-    docs_url="/docs",
-    redoc_url="/redoc"
-)
+logger = logging.getLogger("stratum.python")
 
+APP_PROJECT = os.getenv("APP_PROJECT", "python")
 TENANT_ORG = os.getenv("TENANT_ORG", "tenant")
 APP_ENV = os.getenv("APP_ENV", "production")
+IS_PRODUCTION = APP_ENV.strip().lower() == "production"
+
 DB_HOST = os.getenv("DB_HOST", "stratum-database-nginx")
 DB_PORT = int(os.getenv("DB_PORT", "5432"))
-DB_DATABASE = os.getenv("DB_DATABASE", f"{TENANT_ORG}_db")
-DB_USERNAME = os.getenv("DB_USERNAME", f"{TENANT_ORG}_user")
+DB_NAME = os.getenv("DB_NAME") or os.getenv("DB_DATABASE") or f"{TENANT_ORG}_{APP_PROJECT}"
+DB_USER = os.getenv("DB_USER") or os.getenv("DB_USERNAME") or f"{TENANT_ORG}_{APP_PROJECT}"
 DB_PASSWORD = os.getenv("DB_PASSWORD", "")
 DB_SSLMODE = os.getenv("DB_SSLMODE", "prefer")
 
-REDIS_HOST = os.getenv("REDIS_HOST", "redis")
-REDIS_PORT = int(os.getenv("REDIS_PORT", "6379"))
-REDIS_PASSWORD = os.getenv("REDIS_PASSWORD", "")
+# Valkey 8.1 RESP2/RESP3 configuration (reads uniform CACHE_* with REDIS_* fallback)
+CACHE_HOST = os.getenv("CACHE_HOST") or os.getenv("REDIS_HOST") or "valkey"
+CACHE_PORT = int(os.getenv("CACHE_PORT") or os.getenv("REDIS_PORT") or "6379")
+CACHE_PASSWORD = os.getenv("CACHE_PASSWORD") or os.getenv("REDIS_PASSWORD") or ""
+
+# Nominative compatibility aliases for downstream modules
+DB_DATABASE = DB_NAME
+DB_USERNAME = DB_USER
+REDIS_HOST = CACHE_HOST
+REDIS_PORT = CACHE_PORT
+REDIS_PASSWORD = CACHE_PASSWORD
+
+app = FastAPI(
+    title="Stratum Python Sovereign Workload",
+    description="Enterprise Python 3.12+ runtime for Stratum Multi-Tenant Architecture",
+    version="3.0.0",
+    docs_url=None if IS_PRODUCTION else "/docs",
+    redoc_url=None if IS_PRODUCTION else "/redoc",
+    openapi_url=None if IS_PRODUCTION else "/openapi.json",
+)
 
 START_TIME = time.time()
 
+
+def build_celery_broker_url() -> str:
+    """Builds an RFC-3986 encoded RESP broker URI for Valkey / Celery."""
+    if CACHE_PASSWORD:
+        encoded_pw = quote_plus(CACHE_PASSWORD)
+        return f"redis://:{encoded_pw}@{CACHE_HOST}:{CACHE_PORT}/0"
+    return f"redis://{CACHE_HOST}:{CACHE_PORT}/0"
+
+
 # Background Celery application initialization for worker containers
 if HAS_CELERY and Celery is not None:
-    broker_url = f"redis://:{REDIS_PASSWORD}@{REDIS_HOST}:{REDIS_PORT}/0" if REDIS_PASSWORD else f"redis://{REDIS_HOST}:{REDIS_PORT}/0"
+    broker_url = build_celery_broker_url()
     celery_app = Celery("main", broker=broker_url, backend=broker_url)
     celery_app.conf.update(
         task_serializer="json",
@@ -77,53 +101,109 @@ else:
 
 def check_database() -> Dict[str, Any]:
     if not HAS_PSYCOPG2 or not DB_PASSWORD:
-        return {"status": "STANDBY", "detail": "psycopg2 not loaded or DB_PASSWORD unset"}
+        return {
+            "status": "STANDBY",
+            "engine": "postgresql",
+            "detail": "psycopg2 not loaded or DB_PASSWORD unset",
+        }
     try:
         conn = psycopg2.connect(
             host=DB_HOST,
             port=DB_PORT,
-            dbname=DB_DATABASE,
-            user=DB_USERNAME,
+            dbname=DB_NAME,
+            user=DB_USER,
             password=DB_PASSWORD,
             sslmode=DB_SSLMODE,
-            connect_timeout=3
+            connect_timeout=3,
         )
         conn.close()
-        return {"status": "CONNECTED", "host": DB_HOST, "database": DB_DATABASE}
+        result: Dict[str, Any] = {"status": "CONNECTED", "engine": "postgresql"}
+        if not IS_PRODUCTION:
+            result["host"] = DB_HOST
+            result["database"] = DB_NAME
+        return result
     except Exception as exc:
-        return {"status": "UNREACHABLE", "error": str(exc).split("\n")[0]}
+        logger.warning("Database health check failed (%s)", type(exc).__name__)
+        return {
+            "status": "UNREACHABLE",
+            "engine": "postgresql",
+            "detail": "database connection failed",
+        }
 
 
-def check_redis() -> Dict[str, Any]:
-    if not HAS_REDIS or not REDIS_PASSWORD:
-        return {"status": "STANDBY", "detail": "redis-py not loaded or REDIS_PASSWORD unset"}
+def check_cache() -> Dict[str, Any]:
+    """Checks Valkey 8.1 connectivity via RESP2/RESP3 wire-protocol client."""
+    if not HAS_REDIS or not CACHE_PASSWORD:
+        return {
+            "status": "STANDBY",
+            "engine": "valkey",
+            "protocol": "RESP (redis-py compatible)",
+            "detail": "cache client not loaded or CACHE_PASSWORD unset",
+        }
     try:
-        r = redis.Redis(
-            host=REDIS_HOST,
-            port=REDIS_PORT,
-            password=REDIS_PASSWORD,
+        client = redis.Redis(
+            host=CACHE_HOST,
+            port=CACHE_PORT,
+            password=CACHE_PASSWORD,
             socket_connect_timeout=2,
-            socket_timeout=2
+            socket_timeout=2,
         )
-        r.ping()
-        return {"status": "CONNECTED", "host": REDIS_HOST, "port": REDIS_PORT}
+        client.ping()
+        result: Dict[str, Any] = {
+            "status": "CONNECTED",
+            "engine": "valkey",
+            "protocol": "RESP (redis-py compatible)",
+        }
+        if not IS_PRODUCTION:
+            result["host"] = CACHE_HOST
+            result["port"] = CACHE_PORT
+        return result
     except Exception as exc:
-        return {"status": "UNREACHABLE", "error": str(exc).split("\n")[0]}
+        logger.warning("Cache health check failed (%s)", type(exc).__name__)
+        return {
+            "status": "UNREACHABLE",
+            "engine": "valkey",
+            "protocol": "RESP (redis-py compatible)",
+            "detail": "cache connection failed",
+        }
+
+
+# Backward-compatible nominative alias
+check_redis = check_cache
 
 
 def check_celery() -> Dict[str, Any]:
     if not HAS_CELERY:
-        return {"status": "STANDBY", "detail": "celery package not loaded"}
-    return {"status": "AVAILABLE", "broker": f"{REDIS_HOST}:{REDIS_PORT}"}
+        return {
+            "status": "STANDBY",
+            "engine": "celery",
+            "detail": "celery package not loaded",
+        }
+    if not CACHE_PASSWORD:
+        return {
+            "status": "STANDBY",
+            "engine": "celery",
+            "broker_engine": "valkey",
+            "detail": "CACHE_PASSWORD unset",
+        }
+    result: Dict[str, Any] = {
+        "status": "AVAILABLE",
+        "engine": "celery",
+        "broker_engine": "valkey",
+    }
+    if not IS_PRODUCTION:
+        result["broker"] = f"{CACHE_HOST}:{CACHE_PORT}"
+    return result
 
 
 @app.get("/")
 def root():
     return {
         "service": "stratum-python",
+        "project": APP_PROJECT,
         "workload": "python-suite",
         "pattern": "Stratum Sovereign Consumer (Tier 3)",
-        "version": "2.0.0",
+        "version": "3.0.0",
         "status": "OPERATIONAL",
         "tenant": TENANT_ORG,
         "environment": APP_ENV,
@@ -132,37 +212,41 @@ def root():
         "components": {
             "database": HAS_PSYCOPG2,
             "cache": HAS_REDIS,
-            "worker": HAS_CELERY
-        }
+            "cache_engine": "valkey",
+            "worker": HAS_CELERY,
+        },
     }
 
 
 @app.get("/health")
 def health(response: Response):
     db_status = check_database()
-    redis_status = check_redis()
+    cache_status = check_cache()
     celery_status = check_celery()
 
-    # In decoupled microservices, database/redis initialization might occur asynchronously
-    is_healthy = db_status.get("status") in ["CONNECTED", "STANDBY"] and \
-                 redis_status.get("status") in ["CONNECTED", "STANDBY"]
+    # In decoupled microservices or brokerless unique-org APIs, STANDBY is healthy
+    is_healthy = db_status.get("status") in ["CONNECTED", "STANDBY"] and cache_status.get("status") in [
+        "CONNECTED",
+        "STANDBY",
+    ]
 
     if not is_healthy:
         response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
 
     return {
         "status": "UP" if is_healthy else "DEGRADED",
+        "project": APP_PROJECT,
         "tenant": TENANT_ORG,
         "environment": APP_ENV,
         "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "components": {
             "database": db_status,
-            "cache": redis_status,
-            "worker": celery_status
-        }
+            "cache": cache_status,
+            "worker": celery_status,
+        },
     }
 
 
 @app.get("/ready")
 def ready():
-    return {"status": "READY", "tenant": TENANT_ORG}
+    return {"status": "READY", "project": APP_PROJECT, "tenant": TENANT_ORG}

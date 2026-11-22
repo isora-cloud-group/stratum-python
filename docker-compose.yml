@@ -19,12 +19,17 @@
 #     * Every service declares explicit `profiles:` (legacy `all` removed).
 #     * Supported scenarios:
 #         - `multi-org` (+ optional `multi-org-worker`)
+#         - `multi-org-dedicated`
 #         - `unique-org`
-# - Zero Public Ports (`0.0.0.0` / `::` prohibited).
+#         - `unique-org-dedicated`
+#         - `standalone` (local dev, bound strictly to 127.0.0.1)
+# - Zero Public Ports (`0.0.0.0` / `::` prohibited; `127.0.0.1` ONLY in standalone).
 # - Network Confinement:
 #     * `app-multi-org` / `worker-multi-org`: `tenant_network` (`external: true`)
 #     * `app-unique-org`: `stratum_applications` (`external: true`, alias `app-${APP_PROJECT}`)
-#     * Optional external egress: attach ONLY web service via `docker-compose.outbound.yml`.
+#     * `*-dedicated`: web dual-homed + `app_internal` (`internal: true`); `worker`, `postgres`, `valkey` ONLY in `app_internal`
+#     * `app-standalone`: confined to `app_internal` + `127.0.0.1:${APP_LOCAL_PORT:-8000}:8000`
+#     * Optional external egress: attach ONLY production web service via `docker-compose.outbound.yml`.
 # ============================================================================
 
 x-defaults: &defaults
@@ -288,7 +293,38 @@ services:
       com.stratum-core.scenario: "unique-org-dedicated"
 
   # --------------------------------------------------------------------------
-  # 5. Multi-Org Asynchronous Celery Worker (Shared Org Island Network)
+  # 5. Standalone Development Python Application (Bound Strictly to 127.0.0.1)
+  # --------------------------------------------------------------------------
+  app-standalone:
+    <<: *app-common
+    container_name: stratum-app-${APP_PROJECT:-python}-standalone
+    ports:
+      - "127.0.0.1:${APP_LOCAL_PORT:-8000}:8000"
+    environment:
+      <<: *app-env
+      DB_HOST: "postgres"
+      DB_PORT: "5432"
+      CACHE_HOST: "valkey"
+      CACHE_PORT: "6379"
+      REDIS_HOST: "valkey"
+      REDIS_PORT: "6379"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
+    networks:
+      app_internal:
+        aliases:
+          - app-${APP_PROJECT:-python}
+    profiles:
+      - standalone
+    labels:
+      <<: *app-labels
+      com.stratum-core.scenario: "standalone"
+
+  # --------------------------------------------------------------------------
+  # 6. Multi-Org Asynchronous Celery Worker (Shared Org Island Network)
   # --------------------------------------------------------------------------
   worker-multi-org:
     <<: *worker-common

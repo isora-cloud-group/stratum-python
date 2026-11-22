@@ -3,16 +3,19 @@
 # Repository: stratum-python
 # Isolation by design, not by discipline.
 # ============================================================================
-# Attaches EXCLUSIVELY the production web service (`app-multi-org` /
-# `app-unique-org`) to `stratum_outbound` (`external: true`, enable_icc=false,
-# DOCKER-USER filtered in stratum-core) when outbound HTTP/HTTPS APIs or SMTP
-# are explicitly justified by the operator.
+# Attaches EXCLUSIVELY the production web service (`app-multi-org`,
+# `app-unique-org`, `app-multi-org-dedicated`, `app-unique-org-dedicated`)
+# to `stratum_outbound` (`external: true`, enable_icc=false, DOCKER-USER filtered
+# in stratum-core) when outbound HTTP/HTTPS APIs or SMTP are explicitly
+# justified by the operator.
 # Workers and persistence engines (`postgres`, `valkey`) NEVER attach here.
 # NEVER combine with `--profile standalone`.
 #
 # Usage:
 #   docker compose -f docker-compose.yml -f docker-compose.outbound.yml --profile multi-org up -d
+#   docker compose -f docker-compose.yml -f docker-compose.outbound.yml --profile multi-org-dedicated up -d
 #   docker compose -f docker-compose.yml -f docker-compose.outbound.yml --profile unique-org up -d
+#   docker compose -f docker-compose.yml -f docker-compose.outbound.yml --profile unique-org-dedicated up -d
 # ============================================================================
 
 services:
@@ -21,6 +24,14 @@ services:
       stratum_outbound: {}
 
   app-unique-org:
+    networks:
+      stratum_outbound: {}
+
+  app-multi-org-dedicated:
+    networks:
+      stratum_outbound: {}
+
+  app-unique-org-dedicated:
     networks:
       stratum_outbound: {}
 

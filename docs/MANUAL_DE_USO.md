@@ -35,7 +35,7 @@
 2. **`multi-org-dedicated`**: Multi-tenant ingress via `stratum_${TENANT_ORG}_internal`, with dedicated `postgres:16-alpine` (`scram-sha-256`), `valkey:8.1-alpine` (ACL), and `worker` confined inside `app_internal` (`internal: true`).
 3. **`unique-org`**: Mono-organization deployment inside `stratum_applications` (`app-${APP_PROJECT}` alias), reaching shared `stratum-core` DB via `stratum-apps-gatekeeper` (`stratum-database-nginx:5432`). `CACHE_PASSWORD` may be left empty if no Valkey broker is used.
 4. **`unique-org-dedicated`**: Mono-organization ingress via `stratum_applications` (`app-${APP_PROJECT}`), with dedicated `postgres`, `valkey`, and `worker` confined inside `app_internal` (`internal: true`).
-5. **`standalone`**: Local staging/development inside `app_internal` (`internal: true`) with `./src:/app/src:ro` and loopback port mapping `127.0.0.1:${APP_LOCAL_PORT}:8000`.
+5. **`standalone`**: Local staging/development confining `worker`, `postgres`, and `valkey` strictly inside `app_internal` (`internal: true`), while attaching `app-standalone` (`./src:/app/src:ro`) to `app_internal` + `standalone_local` (`enable_icc=false`) so Docker binds `127.0.0.1:${APP_LOCAL_PORT}:8000`.
 
 ---
 
@@ -201,4 +201,4 @@ docker compose --profile standalone exec postgres pg_dump -U "${DB_USER}" -d "${
 | **`ERROR: CACHE_PASSWORD must be set in .env for dedicated Valkey`** | `CACHE_PASSWORD` empty while running `*-dedicated` or `standalone` | Set a strong `CACHE_PASSWORD` in `.env` (optional only in standard `unique-org`). |
 | **`NOPERM User default has no permissions to run 'config\|get'`** | Expected Valkey 8.1 ACL hardening | Administrative commands (`CONFIG`, `MODULE`, `DEBUG`, `SHUTDOWN`, `SAVE`, `BGSAVE`) are blocked by `/tmp/users.acl`. |
 | **`/docs` returns `404 Not Found`** | Running with `APP_ENV=production` | Expected security control (`PY-03`). Set `APP_ENV=development` locally if OpenAPI UI is needed. |
-| **Loopback `127.0.0.1:8000` unreachable from host in `standalone`** | Docker Engine suppresses host port forwarding on networks with `internal: true` (`app_internal`) | Run probes via `docker compose --profile standalone exec app-standalone curl http://127.0.0.1:8000/health`. |
+| **Loopback `127.0.0.1:8000` unreachable in `standalone`** | `standalone_local` bridge not attached or container unhealthy | Verify `docker compose --profile standalone ps` and `docker port stratum-app-python-standalone` show `127.0.0.1:8000->8000/tcp`. |

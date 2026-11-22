@@ -44,7 +44,7 @@ Isolation across scenarios is enforced through **Linux kernel network namespaces
 | **`multi-org-dedicated`** | `app-multi-org-dedicated`, `worker`, `postgres`, `valkey` | Web: `tenant_network` + `app_internal` (`internal: true`)<br>`worker`, `postgres`, `valkey`: **`app_internal` ONLY** | Dedicated `postgres:5432` (`scram-sha-256`) + dedicated `valkey:6379` (ACL) |
 | **`unique-org`** | `app-unique-org` | `stratum_applications` (`external: true`, alias `app-${APP_PROJECT}`) | Shared DB via `stratum-database-nginx:5432` *(gatekeeper)*; `CACHE_PASSWORD` optional |
 | **`unique-org-dedicated`** | `app-unique-org-dedicated`, `worker`, `postgres`, `valkey` | Web: `stratum_applications` (alias `app-${APP_PROJECT}`) + `app_internal` (`internal: true`)<br>`worker`, `postgres`, `valkey`: **`app_internal` ONLY** | Dedicated `postgres:5432` (`scram-sha-256`) + dedicated `valkey:6379` (ACL) |
-| **`standalone`** | `app-standalone`, `worker`, `postgres`, `valkey` | All confined to `app_internal` (`internal: true`, `enable_ipv6: false`) | Dedicated `postgres:5432` + `valkey:6379`; `app-standalone` binds `127.0.0.1:${APP_LOCAL_PORT}:8000` & `./src:/app/src:ro` |
+| **`standalone`** | `app-standalone`, `worker`, `postgres`, `valkey` | `app-standalone`: `app_internal` (`internal: true`) + `standalone_local` (`enable_icc=false`)<br>`worker`, `postgres`, `valkey`: **`app_internal` ONLY** | Dedicated `postgres:5432` + `valkey:6379`; `app-standalone` binds `127.0.0.1:${APP_LOCAL_PORT}:8000` & `./src:/app/src:ro` |
 
 ---
 
@@ -154,11 +154,11 @@ docker compose -f docker-compose.yml -f docker-compose.outbound.yml --profile un
 cp .env.example .env && chmod 600 .env
 docker compose --profile standalone up -d --build
 docker compose --profile standalone ps
-docker compose --profile standalone exec app-standalone curl -fsS http://127.0.0.1:8000/health
+curl -fsS http://127.0.0.1:8000/health
 ```
 
 > [!NOTE]
-> Because `app_internal` sets `internal: true` (zero accidental internet egress), Docker Engine suppresses host port forwarding on containers connected solely to an `internal: true` network. Use `docker compose --profile standalone exec app-standalone curl http://127.0.0.1:8000/health` for internal probes inside the confined bridge.
+> `app-standalone` attaches to `standalone_local` (`enable_icc=false`) solely so Docker Engine binds `127.0.0.1:${APP_LOCAL_PORT}:8000` on the host loopback, while `worker`, `postgres`, and `valkey` remain strictly confined inside `app_internal` (`internal: true`).
 
 ---
 

@@ -13,7 +13,7 @@
    - `multi-org`: `app-multi-org` and `worker-multi-org` attach ONLY to `tenant_network` (`stratum_${TENANT_ORG}_internal`, `external: true`).
    - `unique-org`: `app-unique-org` attaches ONLY to `stratum_applications` (`external: true`) with alias `app-${APP_PROJECT:-python}` and optional `CACHE_PASSWORD=${CACHE_PASSWORD:-}`.
    - `multi-org-dedicated` / `unique-org-dedicated`: Web service is dual-homed (`tenant_network` or `stratum_applications` + `app_internal`); `worker`, `postgres`, and `valkey` attach **exclusively** to `app_internal` (`internal: true`, `enable_ipv6: false`).
-   - `standalone`: All services confine to `app_internal`; `app-standalone` binds strictly to `127.0.0.1:${APP_LOCAL_PORT:-8000}:8000` with `./src:/app/src:ro`.
+   - `standalone`: `worker`, `postgres`, and `valkey` stay strictly confined to `app_internal` (`internal: true`); `app-standalone` attaches to `app_internal` + `standalone_local` (`enable_icc=false`) so Docker binds `127.0.0.1:${APP_LOCAL_PORT:-8000}:8000` with `./src:/app/src:ro`.
    - Never declare `internal: true` on `external: true` networks.
    - `docker-compose.outbound.yml` attaches ONLY production web services to `stratum_outbound` (`external: true`); never workers, engines, or `standalone`.
 3. **Zero Public Ports & Shared Responsibility:**

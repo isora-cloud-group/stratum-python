@@ -320,6 +320,7 @@ services:
       valkey:
         condition: service_healthy
     networks:
+      standalone_local: {}
       app_internal:
         aliases:
           - app-${APP_PROJECT:-python}
@@ -534,6 +535,13 @@ networks:
     driver: bridge
     internal: true
     enable_ipv6: false
+
+  standalone_local:
+    name: ${APP_STANDALONE_NETWORK:-stratum_${APP_PROJECT:-python}_standalone_local}
+    driver: bridge
+    enable_ipv6: false
+    driver_opts:
+      com.docker.network.bridge.enable_icc: "false"
 
 volumes:
   postgres_data:

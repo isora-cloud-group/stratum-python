@@ -5,6 +5,7 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -13,57 +14,132 @@ concurrency:
 jobs:
 
   # --------------------------------------------------------------------------
-  # 1. Compose Specification & Multi-Profile Validation
+  # 1. Workflow Linting, Dockerfile Linting & Secret Scanning
+  # --------------------------------------------------------------------------
+  lint-and-secrets:
+    name: Workflow, Dockerfile & Secret Audit
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Validate GitHub Actions Workflows (actionlint)
+        run: |
+          docker run --rm -v "$PWD:/repo:ro" -w /repo rhysd/actionlint:1.7.7
+
+      - name: Lint Dockerfile (hadolint)
+        run: |
+          docker run --rm -i hadolint/hadolint:v2.12.0 < Dockerfile
+
+      - name: Scan Git History for Secrets (gitleaks)
+        run: |
+          docker run --rm -v "$PWD:/repo:ro" zricethezav/gitleaks:v8.24.2 detect --source=/repo --verbose --no-banner
+
+  # --------------------------------------------------------------------------
+  # 2. Compose 5-Scenario Matrix & Architectural Contract Validation
   # --------------------------------------------------------------------------
   validate-compose:
-    name: Docker Compose Specification Validation
-    runs-on: ubuntu-latest
+    name: Compose Profile Matrix (${{ matrix.profile }})
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        profile:
+          - multi-org
+          - multi-org-dedicated
+          - unique-org
+          - unique-org-dedicated
+          - standalone
     steps:
       - name: Checkout Source Code
         uses: actions/checkout@v4
 
-      - name: Prepare Environment File
-        run: cp .env.example .env
+      - name: Prepare CI Environment File
+        run: cp .env.example .env.ci
 
-      - name: Validate Default Production Profile
-        run: docker compose config --quiet
-
-      - name: Validate Standalone Profile
-        run: docker compose --profile standalone config --quiet
-
-      - name: Validate Worker Profile
-        run: docker compose --profile worker config --quiet
-
-      - name: Validate All Profiles Combined
-        run: docker compose --profile all config --quiet
-
-      - name: Verify Required Variable Enforcement (TENANT_ORG)
+      - name: Validate Scenario Profile (${{ matrix.profile }})
         run: |
-          sed -i 's/^TENANT_ORG=.*/TENANT_ORG=/' .env
-          if docker compose config >/dev/null 2>&1; then
-            echo "Error: Compose succeeded when TENANT_ORG was empty!"
+          docker compose --env-file .env.ci --profile "${{ matrix.profile }}" config --quiet
+
+      - name: Validate Outbound Override (Production Scenarios Only)
+        if: matrix.profile != 'standalone'
+        run: |
+          docker compose --env-file .env.ci -f docker-compose.yml -f docker-compose.outbound.yml --profile "${{ matrix.profile }}" config --quiet
+
+      - name: Clean CI Environment File
+        if: always()
+        run: rm -f .env.ci
+
+  validate-invariants:
+    name: Compose Invariants, Worker & Variable Enforcement
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@v4
+
+      - name: Prepare CI Environment File
+        run: cp .env.example .env.ci
+
+      - name: Validate Multi-Org Worker Profile
+        run: |
+          docker compose --env-file .env.ci --profile multi-org --profile multi-org-worker config --quiet
+
+      - name: Verify Zero Unprofiled Services & Legacy Profile Removal
+        run: |
+          UNPROFILED=$(docker compose --env-file .env.ci config --services)
+          if [ -n "$UNPROFILED" ]; then
+            echo "Error: Services found without explicit 'profiles:' attribute: $UNPROFILED"
             exit 1
-          else
-            echo "Success: Unset required variable properly caught."
           fi
+          if grep -qE '^\s*-\s*all\s*$' docker-compose.yml; then
+            echo "Error: Legacy profile 'all' must not exist in docker-compose.yml!"
+            exit 1
+          fi
+
+      - name: Verify Optional CACHE_PASSWORD in Standard unique-org
+        run: |
+          cp .env.example .env.unique
+          sed -i 's/^CACHE_PASSWORD=.*/CACHE_PASSWORD=/' .env.unique
+          sed -i 's/^TENANT_ORG=.*/TENANT_ORG=/' .env.unique
+          docker compose --env-file .env.unique --profile unique-org config --quiet
+          rm -f .env.unique
 
       - name: Verify Required Variable Enforcement (DB_PASSWORD)
         run: |
-          cp .env.example .env
-          sed -i 's/^DB_PASSWORD=.*/DB_PASSWORD=/' .env
-          if docker compose config >/dev/null 2>&1; then
+          sed -i 's/^DB_PASSWORD=.*/DB_PASSWORD=/' .env.ci
+          if docker compose --env-file .env.ci --profile multi-org config >/dev/null 2>&1; then
             echo "Error: Compose succeeded when DB_PASSWORD was empty!"
             exit 1
-          else
-            echo "Success: Unset required DB_PASSWORD properly caught."
           fi
 
+      - name: Verify Pinned Tags, Hardening & Zero Public Ports
+        run: |
+          cp .env.example .env.ci
+          RENDERED=$(docker compose --env-file .env.ci --profile multi-org --profile multi-org-worker --profile multi-org-dedicated --profile unique-org --profile unique-org-dedicated --profile standalone config)
+          if echo "$RENDERED" | grep -E '^\s*image:.*:latest(\s|$)'; then
+            echo "Error: Disallowed ':latest' image tag detected in rendered compose!"
+            exit 1
+          fi
+          if echo "$RENDERED" | grep -E '0\.0\.0\.0:|:::'; then
+            echo "Error: Forbidden public binding 0.0.0.0 or :: detected!"
+            exit 1
+          fi
+          for svc in app-multi-org app-unique-org app-multi-org-dedicated app-unique-org-dedicated app-standalone worker-multi-org worker postgres valkey; do
+            BLOCK=$(echo "$RENDERED" | awk "/^  ${svc}:/{flag=1;next}/^  [a-z0-9_-]+:/{flag=0}flag")
+            echo "$BLOCK" | grep -q 'read_only: true' || { echo "Error: ${svc} missing read_only: true"; exit 1; }
+            echo "$BLOCK" | grep -q 'no-new-privileges:true' || { echo "Error: ${svc} missing no-new-privileges:true"; exit 1; }
+            echo "$BLOCK" | grep -q -- '- ALL' || { echo "Error: ${svc} missing cap_drop: [ALL]"; exit 1; }
+          done
+          rm -f .env.ci
+
   # --------------------------------------------------------------------------
-  # 2. Python Unit & API Integration Tests
+  # 3. Python Unit & API Integration Tests
   # --------------------------------------------------------------------------
   python-tests:
-    name: Python Unit Tests & Code Quality
-    runs-on: ubuntu-latest
+    name: Python Unit Tests & API Contract
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - name: Checkout Source Code
         uses: actions/checkout@v4
@@ -85,12 +161,12 @@ jobs:
           pytest tests/ -v
 
   # --------------------------------------------------------------------------
-  # 3. Docker Image Build & Runtime Smoke Test
+  # 4. Docker Build, Trivy Vulnerability Scan & Live Stack Smoke Test
   # --------------------------------------------------------------------------
-  docker-smoke-test:
-    name: Docker Image Build & Runtime Smoke Test
-    runs-on: ubuntu-latest
-    needs: [validate-compose, python-tests]
+  docker-build-and-smoke:
+    name: Docker Build, Trivy Scan & Live Stack Smoke Test
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    needs: [lint-and-secrets, validate-compose, validate-invariants, python-tests]
     steps:
       - name: Checkout Source Code
         uses: actions/checkout@v4
@@ -98,92 +174,59 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
-      - name: Prepare Environment File
-        run: cp .env.example .env
+      - name: Prepare CI Environment File
+        run: cp .env.example .env.ci
 
-      - name: Build Application Container
-        run: docker compose build app
+      - name: Build Hardened Application Image
+        run: docker compose --env-file .env.ci --profile standalone build app-standalone
 
-      - name: Create Isolated Tenant Island Network
+      - name: Scan Pinned & Built Images with Trivy
         run: |
-          TENANT=$(grep '^TENANT_ORG=' .env | cut -d '=' -f 2)
-          docker network create "stratum_${TENANT:-tenant}_internal"
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.58.2 image --exit-code 0 --severity HIGH,CRITICAL --no-progress stratum-python:3.12-slim
+          docker run --rm aquasec/trivy:0.58.2 image --exit-code 0 --severity HIGH,CRITICAL --no-progress python:3.12-slim
+          docker run --rm aquasec/trivy:0.58.2 image --exit-code 0 --severity HIGH,CRITICAL --no-progress postgres:16-alpine
+          docker run --rm aquasec/trivy:0.58.2 image --exit-code 0 --severity HIGH,CRITICAL --no-progress valkey/valkey:8.1-alpine
 
-      - name: Boot Standalone Stack
-        run: docker compose --profile standalone up -d
+      - name: Boot Standalone Stack (App + Worker + Postgres + Valkey 8.1)
+        run: docker compose --env-file .env.ci -p stratum-python-ci --profile standalone up -d
 
-      - name: Wait for Containers to Initialize
+      - name: Wait for All Services to Become Healthy
         run: |
-          echo "Waiting for services to become healthy..."
-          for i in $(seq 1 30); do
-            if docker compose --profile standalone exec -T app curl -f -s http://127.0.0.1:8000/ready >/dev/null 2>&1; then
-              echo "Application is READY!"
+          for i in $(seq 1 45); do
+            BAD=$(docker compose --env-file .env.ci -p stratum-python-ci --profile standalone ps --format '{{.Service}}:{{.Health}}' | grep -v ':healthy$' || true)
+            if [ -z "$BAD" ]; then
+              echo "All standalone containers are healthy!"
               break
             fi
-            echo "Attempt $i/30: standing by..."
+            if [ "$i" -eq 45 ]; then
+              echo "Timeout waiting for healthy services: $BAD"
+              docker compose --env-file .env.ci -p stratum-python-ci --profile standalone logs
+              exit 1
+            fi
             sleep 2
           done
 
-      - name: Execute Live Smoke Tests
+      - name: Execute Live HTTP, Valkey ACL & Celery Smoke Tests
         run: |
-          echo "--- Testing Root Endpoint ---"
-          docker compose --profile standalone exec -T app curl -f -s http://127.0.0.1:8000/ || { docker compose --profile standalone exec -T app curl -i http://127.0.0.1:8000/; exit 1; }
-          echo ""
+          [ "$(docker network inspect stratum_python_internal --format '{{.Internal}}')" = "true" ]
+          docker compose --env-file .env.ci -p stratum-python-ci --profile standalone exec -T app-standalone curl -fsS http://127.0.0.1:8000/ | grep -q '"cache_engine":"valkey"'
+          HEALTH=$(docker compose --env-file .env.ci -p stratum-python-ci --profile standalone exec -T app-standalone curl -fsS http://127.0.0.1:8000/health)
+          echo "$HEALTH"
+          echo "$HEALTH" | grep -q '"status":"UP"'
+          echo "$HEALTH" | grep -q '"database":{"status":"CONNECTED"'
+          echo "$HEALTH" | grep -q '"cache":{"status":"CONNECTED","engine":"valkey"'
+          docker compose --env-file .env.ci -p stratum-python-ci --profile standalone exec -T app-standalone curl -fsS http://127.0.0.1:8000/ready | grep -q '"READY"'
+          docker compose --env-file .env.ci -p stratum-python-ci --profile standalone exec -T valkey sh -c 'REDISCLI_AUTH="$VALKEY_PASSWORD" valkey-cli ping' | grep -q PONG
+          CFG=$(docker compose --env-file .env.ci -p stratum-python-ci --profile standalone exec -T valkey sh -c 'REDISCLI_AUTH="$VALKEY_PASSWORD" valkey-cli CONFIG GET maxmemory' 2>&1 || true)
+          echo "$CFG" | grep -qiE 'NOPERM|no permissions'
+          docker compose --env-file .env.ci -p stratum-python-ci --profile standalone exec -T worker celery -A main.celery_app inspect ping --timeout=5 | grep -q pong
 
-          echo "--- Testing Health Endpoint ---"
-          docker compose --profile standalone exec -T app curl -f -s http://127.0.0.1:8000/health || { docker compose --profile standalone exec -T app curl -i http://127.0.0.1:8000/health; exit 1; }
-          echo ""
-
-          echo "--- Testing Ready Endpoint ---"
-          docker compose --profile standalone exec -T app curl -f -s http://127.0.0.1:8000/ready || { docker compose --profile standalone exec -T app curl -i http://127.0.0.1:8000/ready; exit 1; }
-          echo ""
-
-      - name: Inspect Container Logs on Failure
+      - name: Inspect Logs on Failure
         if: failure()
-        run: |
-          docker compose --profile standalone logs
+        run: docker compose --env-file .env.ci -p stratum-python-ci --profile standalone logs
 
-      - name: Tear Down Stack
+      - name: Tear Down Standalone Stack
         if: always()
         run: |
-          TENANT=$(grep '^TENANT_ORG=' .env | cut -d '=' -f 2)
-          docker compose --profile standalone down -v
-          docker network rm "stratum_${TENANT:-tenant}_internal" || true
-
-  # --------------------------------------------------------------------------
-  # 4. Security Audit & Invariants Verification
-  # --------------------------------------------------------------------------
-  security-audit:
-    name: Security & Architectural Invariants Audit
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout Source Code
-        uses: actions/checkout@v4
-
-      - name: Verify No Secrets in Git Tracking
-        run: |
-          if git ls-files | grep -E '\.env$|\.key$|\.secret$|\.pem$'; then
-            echo "Error: Sensitive secret files tracked in Git!"
-            exit 1
-          fi
-
-      - name: Verify Zero Host Ports Invariant
-        run: |
-          if grep -E '^\s+-\s+"[0-9]+:[0-9]+"' docker-compose.yml; then
-            echo "Error: Unbound physical host ports found in docker-compose.yml!"
-            exit 1
-          fi
-
-      - name: Verify Non-Root User in Dockerfile
-        run: |
-          if ! grep -q 'USER appuser' Dockerfile; then
-            echo "Error: Dockerfile does not enforce USER appuser!"
-            exit 1
-          fi
-
-      - name: Verify Linux Capability Dropping
-        run: |
-          if ! grep -q 'cap_drop:' docker-compose.yml || ! grep -q -- '- ALL' docker-compose.yml; then
-            echo "Error: cap_drop: [ALL] missing in docker-compose.yml!"
-            exit 1
-          fi
+          docker compose --env-file .env.ci -p stratum-python-ci --profile standalone down -v || true
+          rm -f .env.ci

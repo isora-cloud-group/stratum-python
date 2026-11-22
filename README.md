@@ -1,242 +1,177 @@
 # Stratum-Python · Enterprise Workload Architecture
 *(Python 3.12+ · FastAPI / Django / Flask / Celery Microservices)*
 
-> *"Isolation by design, not by discipline."*
->
-> 📖 **[Step-by-Step Operations and Deployment Manual](docs/MANUAL_DE_USO.md)**
+> **«Aislamiento por diseño, no por disciplina»** — *(“Isolation by design, not by discipline”)*  
+>  
+> 📖 **[Step-by-Step Operations and Deployment Manual](docs/MANUAL_DE_USO.md)** · 📜 **[Third-Party Notices (Licenses & Redis® Fair Use)](THIRD-PARTY-NOTICES.md)**
 
-[![Platform](https://img.shields.io/badge/Platform-Stratum%20Core%20v2.0-4f46e5?style=for-the-badge&logo=docker&logoColor=white)](https://github.com/isora-cloud-group/stratum-core)
-[![Architect & copyright holder](https://img.shields.io/badge/Architect%20%26%20copyright%20holder-Sandra%20Gabriela%20Puerto%20Torres-f59e0b?style=for-the-badge)](https://www.linkedin.com/in/sandra-puerto/)
+[![Platform](https://img.shields.io/badge/Platform-Stratum%20Core%20v3.0-4f46e5?style=for-the-badge&logo=docker&logoColor=white)](https://github.com/isora-cloud-group/stratum-core)
+[![Architect & copyright holder](https://img.shields.io/badge/Architect%20%26%20copyright%20holder-Sandra%20Gabriela%20Puerto%20Torres%20(SGPT)-f59e0b?style=for-the-badge)](https://www.linkedin.com/in/sandra-puerto/)
 [![Distributor](https://img.shields.io/badge/Distributor-Isora%20Cloud%20Group-0ea5e9?style=for-the-badge)](https://isora.com.co)
-[![Implementation](https://img.shields.io/badge/Implementation-Google%20Antigravity%20AI-6366f1?style=for-the-badge)](https://stratum.isora.com.co)
-[![Security](https://img.shields.io/badge/Security-Zero%20Host%20Ports%20%7C%20Cap--Drop-emerald?style=for-the-badge)](SECURITY.md)
+[![Implementation](https://img.shields.io/badge/Implementation-Google%20Antigravity%20AI%20%C2%B7%20DeepSeek-6366f1?style=for-the-badge)](https://stratum.isora.com.co)
+[![Cache](https://img.shields.io/badge/Cache-Valkey%208.1%20ACL%20(BSD--3)-dc2626?style=for-the-badge&logo=linux&logoColor=white)](#4-valkey-81-migration--queue-drain-notice)
+[![Security](https://img.shields.io/badge/Security-Zero%20Public%20Ports%20%7C%20read__only-emerald?style=for-the-badge)](SECURITY.md)
 [![License](https://img.shields.io/badge/License-Apache--2.0-blue.svg?style=for-the-badge)](LICENSE)
 
 **Product Suite:** Stratum Sovereign Multi-Tenant Architecture  
 **Repository:** `stratum-python` *(python-stratum)*  
 **Component:** `consumer-workload`  
 **Pattern:** Stratum Sovereign Consumer (Tier 3)  
-**Revision:** 2.0.0  
+**Revision:** 3.0.0  
 **Status:** Production (Unattended & Scalable)  
 
 ---
 
 ## 1. Overview
 
-`stratum-python` provides an enterprise-ready, code-agnostic container environment and high-performance runtime for **Python (3.12+ / 3.13+ / latest)** applications (FastAPI, Django, Flask, Celery) engineered to operate as a **pure Tier 3 Consumer Workload** within the **Stratum-Core Organization Island Architecture**.
+`stratum-python` provides an enterprise-ready, code-agnostic container environment and hardened runtime for **Python 3.12+** applications (FastAPI, Django, Flask, Celery) operating as a **Tier 3 Consumer Workload** within the **Stratum Sovereign Multi-Tenant Architecture**.
 
-It strictly enforces topological isolation and senior production invariants:
-* **Zero Host Ports:** No network ports are published to host physical interfaces (`0.0.0.0` or `127.0.0.1`) in production. Ingress arrives exclusively through the Organization Boundary Router (`stratum-org`).
-* **Isolated Workload Network:** Operates exclusively inside `stratum_${TENANT_ORG}_internal` (`external: true`). Zero direct network route to `stratum_dmz`.
-* **Split-Horizon Persistence:** Connects to PostgreSQL 16 via the Layer 4 persistence proxy (`stratum-database-nginx`) without exposing real database IP addresses.
-* **Dual Operational Modes:**
-  * **Production Mode:** Consumes shared persistence from `stratum-core` and sovereign memory cache from `stratum-org`.
-  * **Standalone Mode (`--profile standalone`):** Emulates persistence locally with dedicated PostgreSQL 16 and Redis 7 containers for developer testing and isolated staging environments (identical to the architecture pattern in `stratum-overleaf`).
-* **Multi-Stage Lean Build:** Multi-stage Dockerfile compiling wheels in a builder stage and executing in a stripped runner container without build compilers or root privileges.
-* **Non-Root Sandboxing:** Executes under unprivileged `appuser` (UID 1000:1000) with Tini init signal forwarding and full Linux capability dropping (`cap_drop: [ALL]`).
-* **Decoupled Asynchronous Processing:** Supports an optional, dedicated `worker` container for Celery or RQ background queues (`--profile worker`).
+Isolation across scenarios is enforced through **Linux kernel network namespaces (`internal: true`, `enable_ipv6: false`), netfilter `DOCKER-USER` firewall chains (in `stratum-core`), and immutable container hardening** (not physical hardware separation):
+
+* **Zero Public Ports (`0.0.0.0` / `::` prohibited, ADR-0007):** Production workloads publish zero host ports. Loopback binding (`127.0.0.1:${APP_LOCAL_PORT}:8000`) is permitted solely in `--profile standalone` for local development.
+* **Explicit 5-Scenario Profiles (Zero Unprofiled Services):** Every service in `docker-compose.yml` declares an explicit `profiles:` list (`multi-org`, `multi-org-dedicated`, `unique-org`, `unique-org-dedicated`, `standalone`, plus `multi-org-worker`). Legacy profile `all` is removed.
+* **Immutable Hardened Runtime (`read_only: true`):** Multi-stage Dockerfile (`python:3.12-slim`) compiles wheels in a builder stage and executes as non-root `appuser` (`1000:1000`) with `read_only: true`, `cap_drop: [ALL]`, `no-new-privileges:true`, `noexec` `tmpfs /tmp`, and `memswap_limit`. Production containers carry immutable code built into `/app/src` (no `:rw` host bind mount).
+* **Valkey 8.1 ACL Broker (`BSD-3-Clause`, ADR-0005):** Dedicated profiles provision `valkey/valkey:8.1-alpine` running as `999:1000`, `read_only: true`, and `--aclfile /tmp/users.acl` (`0600`) disabling high-risk admin commands (`ACL`, `CONFIG`, `MODULE`, `DEBUG`, `SHUTDOWN`, `SAVE`, `BGSAVE`, `BGREWRITEAOF`, `REPLICAOF`, `SLAVEOF`).
+* **Optional Outbound Override (`docker-compose.outbound.yml`):** Off by default. When external HTTP/HTTPS APIs or SMTP are explicitly justified, attaches **only** the production web service to `stratum_outbound` (`external: true`).
 
 ---
 
-## 2. Architecture & Confinement Topology
+## 2. Five Deployment Scenarios & Service Matrix
 
-### 2.1. Mode A: Production Island Integration (Recommended)
+| Profile (`--profile ...`) | Services Started | Network Attachment(s) | Persistence & Broker Targets |
+|---|---|---|---|
+| **`multi-org`** *(+ optional `multi-org-worker`)* | `app-multi-org` *(+ `worker-multi-org`)* | `tenant_network` (`stratum_${TENANT_ORG}_internal`, `external: true`) | Shared DB via `stratum-database-nginx:5432` + org Valkey `valkey:6379` |
+| **`multi-org-dedicated`** | `app-multi-org-dedicated`, `worker`, `postgres`, `valkey` | Web: `tenant_network` + `app_internal` (`internal: true`)<br>`worker`, `postgres`, `valkey`: **`app_internal` ONLY** | Dedicated `postgres:5432` (`scram-sha-256`) + dedicated `valkey:6379` (ACL) |
+| **`unique-org`** | `app-unique-org` | `stratum_applications` (`external: true`, alias `app-${APP_PROJECT}`) | Shared DB via `stratum-database-nginx:5432` *(gatekeeper)*; `CACHE_PASSWORD` optional |
+| **`unique-org-dedicated`** | `app-unique-org-dedicated`, `worker`, `postgres`, `valkey` | Web: `stratum_applications` (alias `app-${APP_PROJECT}`) + `app_internal` (`internal: true`)<br>`worker`, `postgres`, `valkey`: **`app_internal` ONLY** | Dedicated `postgres:5432` (`scram-sha-256`) + dedicated `valkey:6379` (ACL) |
+| **`standalone`** | `app-standalone`, `worker`, `postgres`, `valkey` | All confined to `app_internal` (`internal: true`, `enable_ipv6: false`) | Dedicated `postgres:5432` + `valkey:6379`; `app-standalone` binds `127.0.0.1:${APP_LOCAL_PORT}:8000` & `./src:/app/src:ro` |
 
-In production, Python operates as a pure consumer workload. Ingress is terminated by the organization boundary router, database queries are proxied blindly across the DMZ, and caching utilizes the dedicated sovereign Redis:
+---
+
+## 3. Architecture & Confinement Topology
+
+### 3.1 Multi-Org & Unique-Org Topologies (Standard vs. Dedicated)
 
 ```mermaid
-flowchart TD
-    subgraph Host ["Host Server (Zero Host Ports - 0.0.0.0 Unbound)"]
-        subgraph DMZ_NET ["Perimeter Network: stratum_dmz"]
-            GW["stratum-core / gateway<br/>(Nginx Proxy Manager)"]
-            CORE_PROXY["stratum-core / database<br/>(L4 Stream Proxy :5432)"]
-        end
-
-        subgraph DB_NET ["Persistence Subnet: stratum_database_internal (internal: true)"]
-            POSTGRES["PostgreSQL 16 Engine"]
-        end
-
-        subgraph ORG_ISLAND ["Tenant Island: stratum_${TENANT_ORG}_internal (internal: true)"]
-            ORG_ROUTER["stratum-org-nginx<br/>(Boundary Router & L4 Proxy)"]
-            ORG_REDIS["stratum-org-redis<br/>(Dedicated Redis 7)"]
-            
-            subgraph PYTHON_STACK ["Workload: stratum-python (Tier 3)"]
-                PY_APP["stratum-app-${TENANT_ORG}-python<br/>(FastAPI / Uvicorn / Gunicorn)"]
-                PY_WORKER["stratum-app-${TENANT_ORG}-python-worker<br/>(Celery / RQ Background Worker)"]
-            end
-        end
+flowchart TB
+    subgraph MultiOrg ["Multi-Org Scenarios (Per-Organization Island)"]
+        ORG_RTR["stratum-org-nginx<br/>(Boundary L7 + L4 DB Egress)"]
+        TENANT_NET(("stratum_${TENANT_ORG}_internal<br/>internal: true"))
+        APP_MO["app-multi-org<br/>(:8000)"]
+        W_MO["worker-multi-org<br/>(profile: multi-org-worker)"]
+        APP_MOD["app-multi-org-dedicated<br/>(Dual-Homed Web)"]
     end
 
-    GW -->|"Ingress HTTP / WebSockets"| ORG_ROUTER
-    ORG_ROUTER -->|"Forward HTTP :8000"| PY_APP
-    PY_APP -->|"Cache, Sessions & Task Bus :6379"| ORG_REDIS
-    PY_WORKER -->|"Consume Tasks :6379"| ORG_REDIS
-    PY_APP -->|"Split-Horizon SQL :5432"| ORG_ROUTER
-    PY_WORKER -->|"Split-Horizon SQL :5432"| ORG_ROUTER
-    ORG_ROUTER -->|"Forward across DMZ"| CORE_PROXY
-    CORE_PROXY -->|"Commit Query"| POSTGRES
-```
-
-### 2.2. Mode B: Standalone Autonomous Deployment (`--profile standalone`)
-
-For developer testing, CI pipelines, or local staging without `stratum-core` or `stratum-org`:
-
-```mermaid
-flowchart TD
-    subgraph Local_Host ["Local Workstation / Staging Host"]
-        subgraph STANDALONE_NET ["Isolated Network: stratum_${TENANT_ORG}_internal"]
-            STANDALONE_APP["stratum-app-${TENANT_ORG}-python<br/>(FastAPI / Uvicorn)"]
-            STANDALONE_WORKER["stratum-app-${TENANT_ORG}-python-worker<br/>(Celery Worker)"]
-            STANDALONE_DB["stratum-app-${TENANT_ORG}-python-postgres-standalone<br/>(PostgreSQL 16 Dedicated)"]
-            STANDALONE_REDIS["stratum-app-${TENANT_ORG}-python-redis-standalone<br/>(Redis 7 Dedicated)"]
-        end
+    subgraph UniqueOrg ["Unique-Org Scenarios (Mono-Organization)"]
+        GK["stratum-apps-gatekeeper<br/>(:8080 allow DMZ | :5432 L4)"]
+        APPS_NET(("stratum_applications<br/>internal: true"))
+        APP_UO["app-unique-org<br/>(alias: app-${APP_PROJECT}:8000)"]
+        APP_UOD["app-unique-org-dedicated<br/>(Dual-Homed Web)"]
     end
 
-    DEV_USER["Developer / QA Client"] -->|"Direct HTTP :8000 (Dev Ports)"| STANDALONE_APP
-    STANDALONE_APP -->|"Local SQL :5432"| STANDALONE_DB
-    STANDALONE_APP -->|"Cache & Locking :6379"| STANDALONE_REDIS
-    STANDALONE_WORKER -->|"Task Queue :6379"| STANDALONE_REDIS
-    STANDALONE_WORKER -->|"Local SQL :5432"| STANDALONE_DB
-```
+    subgraph AppInternal ["Dedicated Private Segment: app_internal (internal: true, ipv6=false)"]
+        W_DED["worker (Celery)"]
+        PG_DED[("postgres:16-alpine<br/>scram-sha-256")]
+        VK_DED[("valkey:8.1-alpine<br/>user 999:1000, --aclfile")]
+    end
 
-### 2.3. Sequential Request & Task Flow
+    ORG_RTR --> TENANT_NET
+    TENANT_NET --> APP_MO
+    TENANT_NET --> W_MO
+    TENANT_NET --> APP_MOD
 
-```mermaid
-sequenceDiagram
-    participant C as HTTP Client
-    participant R as Boundary Router (stratum-org)
-    participant APP as Python App (FastAPI)
-    participant REDIS as Sovereign Redis
-    participant WORKER as Celery Worker
-    participant DB as PostgreSQL 16
+    GK --> APPS_NET
+    APPS_NET --> APP_UO
+    APPS_NET --> APP_UOD
 
-    C->>R: 1. Request POST /api/v1/jobs
-    R->>APP: Forward HTTP request (:8000)
-    APP->>DB: Query metadata & user auth
-    DB-->>APP: Data validated
-    APP->>REDIS: Dispatch async task to celery queue
-    REDIS-->>APP: Task queued (task_id)
-    APP-->>R: HTTP 202 Accepted (task_id)
-    R-->>C: 2. Response returned to client
-    Note over REDIS,WORKER: Asynchronous Processing
-    REDIS->>WORKER: Pop task from queue
-    WORKER->>DB: Commit background batch processing
+    APP_MOD --> AppInternal
+    APP_UOD --> AppInternal
+    AppInternal --> W_DED
+    AppInternal --> PG_DED
+    AppInternal --> VK_DED
 ```
 
 ---
 
-## 3. Workload Services Specification
+## 4. Valkey 8.1 Migration & Queue Drain Notice
 
-| Service | Container Name | Role | Base Image | Wire Protocol / Port |
-|:---|:---|:---|:---|:---|
-| `app` | `stratum-app-${TENANT_ORG}-python` | Primary Python web/API service | Built from `Dockerfile` (`python:3.12-slim`) | HTTP :8000 (Internal to `stratum_${TENANT_ORG}_internal`) |
-| `worker` | `stratum-app-${TENANT_ORG}-python-worker` | Celery / RQ background queue consumer *(Profile: `worker`)* | Built from `Dockerfile` | Internal process |
-| `postgres` | `stratum-app-${TENANT_ORG}-python-postgres-standalone` | Standalone Relational Database *(Profile: `standalone`)* | `postgres:16-alpine` | TCP :5432 (Internal to `stratum_${TENANT_ORG}_internal`) |
-| `redis` | `stratum-app-${TENANT_ORG}-python-redis-standalone` | Standalone In-Memory Engine *(Profile: `standalone`)* | `redis:7-alpine` | TCP :6379 (Internal to `stratum_${TENANT_ORG}_internal`) |
+> [!WARNING]
+> **Mandatory Queue Drain Before Migrating from Legacy Redis to Valkey 8.1:**  
+> Stratum executes Valkey in volatile memory-only mode (`--save "" --appendonly no`, per ADR-0003 / ADR-0005). When upgrading an existing deployment from Redis to `valkey/valkey:8.1-alpine`, **drain all active Celery queues and finish in-flight background tasks before stopping Redis and starting Valkey**.
 
----
-
-## 4. Configuration & User Empowerment via `.env`
-
-Every feature and policy is controllable from the environment file. Users never need to modify compose descriptors:
-
-| Variable | Default Value | Description |
-|:---|:---|:---|
-| `TENANT_ORG` | `tenant` | Tenant organization identifier (determines network & container naming). |
-| `TZ` | `UTC` | International timezone (e.g., `UTC`, `America/New_York`, `Europe/London`, `Asia/Tokyo`). |
-| `APP_ENV` | `production` | Execution environment (`production`, `staging`, `development`). |
-| `PYTHON_IMAGE_TAG` | `3.12-slim` | Base Python image tag (e.g., `3.12-slim`, `3.13-slim`, `latest`). |
-| `PYTHON_ENTRYPOINT` | `uvicorn main:app --host 0.0.0.0 --port 8000` | Command executed by the primary web application container. |
-| `PYTHON_WORKER_ENTRYPOINT` | `celery -A main worker --loglevel=info` | Command executed by the background worker container. |
-| `DB_HOST` | `stratum-database-nginx` | Hostname of relational database (`stratum-database-nginx` in prod; `postgres` in standalone). |
-| `DB_PORT` | `5432` | PostgreSQL database port. |
-| `DB_DATABASE` | `tenant_db` | PostgreSQL database name. |
-| `DB_USERNAME` | `tenant_user` | PostgreSQL database user. |
-| `DB_PASSWORD` | *(required)* | PostgreSQL database password. |
-| `DB_SSLMODE` | `prefer` | SSL negotiation mode (`disable`, `prefer`, `require`). |
-| `REDIS_HOST` | `redis` | Redis in-memory cache host (`stratum-org-${TENANT_ORG}-redis` or `redis`). |
-| `REDIS_PASSWORD` | *(required)* | Redis authentication password. |
-| `REDIS_MAXMEMORY` | `256mb` | Maximum memory allocation for standalone Redis instance. |
-| `REDIS_MAXMEMORY_POLICY` | `volatile-lru` | Key eviction policy protecting active locks and queues. |
-| `PYTHON_CPU_LIMIT` | `2.0` | Maximum CPU cores allocated to application container. |
-| `PYTHON_MEM_LIMIT` | `512M` | Maximum RAM allocated to application container. |
-| `PYTHON_PIDS_LIMIT` | `200` | Maximum allowable processes/threads preventing fork bombs. |
-| `PYTHON_TMPFS_SIZE` | `256m` | Size of in-memory volatile scratch disk mounted at `/tmp`. |
-| `PYTHON_HOST_PORT` | `8000` | Port bound to localhost strictly for local standalone development. |
+### Nominative Trademark Notice (Redis®)
+References to `redis://`, `redis-py` (`src/requirements.txt`), `REDISCLI_AUTH`, the `redis` network compatibility alias, and fallback environment variables (`REDIS_HOST`, `REDIS_PORT`, `REDIS_PASSWORD`) are retained **strictly in a nominative, descriptive sense** for **RESP2/RESP3 wire-protocol compatibility** with Valkey 8.1.
 
 ---
 
-## 5. Quick Start
+## 5. Uniform Environment Contract (`.env.example`)
 
-### 5.1. Mode A: Production Deployment (Stratum Island Integration)
+All Tier 3 workloads share a standardized `.env` schema:
 
-1. **Provision Relational Database via Stratum-CLI:**
-   ```bash
-   stratum db create <TENANT_ORG> python-api --engine postgres
-   ```
-
-2. **Configure Environment File:**
-   ```bash
-   cp .env.example .env
-   nano .env
-   ```
-   Adjust `TENANT_ORG`, `DB_PASSWORD`, and `REDIS_PASSWORD`.
-
-3. **Build and Launch Application:**
-   ```bash
-   docker compose build app
-   docker compose up -d
-   ```
-
-4. **Expose Route Through Organization Router:**
-   ```bash
-   stratum route add <TENANT_ORG> python-api -d api.example.com -t stratum-app-<TENANT_ORG>-python:8000
-   ```
-
-### 5.2. Mode B: Standalone Staging / Local Autonomous Testing (`--profile standalone`)
-
-To run Python independently on a local workstation or staging server without `stratum-core` infrastructure:
-
-1. **Create Tenant Network (if not already existing):**
-   ```bash
-   docker network create stratum_tenant_internal
-   ```
-
-2. **Configure Variables:**
-   ```bash
-   cp .env.example .env
-   ```
-   *(Optional: uncomment `# ports: - "${PYTHON_HOST_PORT:-8000}:8000"` in `docker-compose.yml` for direct host access on localhost:8000).*
-
-3. **Launch with Standalone Profile:**
-   ```bash
-   docker compose --profile standalone up -d --build
-   ```
-
-4. **Verify Health:**
-   ```bash
-   docker compose ps
-   ```
-   Confirms that `app`, `postgres`, and `redis` are running and healthy.
+| Variable | Default | Description |
+|---|---|---|
+| `APP_PROJECT` | `python` | Application slug (produces alias `app-${APP_PROJECT}` in `unique-org*`). |
+| `TENANT_ORG` | `tenant` | Organization slug (required in `multi-org*`; optional slug in `unique-org*`/`standalone`). |
+| `APP_PORT` | `8000` | Internal application listening port. |
+| `APP_LOCAL_PORT` | `8000` | Loopback port bound strictly to `127.0.0.1` in `standalone` only. |
+| `TENANT_NETWORK` | *(derived)* | Overrides `stratum_${TENANT_ORG}_internal` (`external: true`). |
+| `APP_INTERNAL_NETWORK` | *(derived)* | Overrides `stratum_${APP_PROJECT}_internal` (`internal: true`). |
+| `STRATUM_APPLICATIONS_NETWORK` | `stratum_applications` | Shared `unique-org` applications network (`external: true`). |
+| `STRATUM_OUTBOUND_NETWORK` | `stratum_outbound` | Optional egress network used only with `docker-compose.outbound.yml`. |
+| `DB_CONNECTION` / `DB_HOST` / `DB_PORT` | `pgsql` / `stratum-database-nginx` / `5432` | Database coordinates (`postgres:5432` automatically in `*-dedicated`/`standalone`). |
+| `DB_NAME` / `DB_USER` / `DB_PASSWORD` / `DB_SSLMODE` | `tenant_python` / `tenant_python` / *(required)* / `prefer` | Uniform PostgreSQL credential contract (`src/main.py` also supports legacy `DB_DATABASE`/`DB_USERNAME`). |
+| `CACHE_HOST` / `CACHE_PORT` / `CACHE_PASSWORD` | `valkey` / `6379` / *(optional in `unique-org`)* | Uniform Valkey 8.1 contract (`src/main.py` also supports legacy `REDIS_*`). |
+| `PYTHON_IMAGE` / `PYTHON_IMAGE_TAG` / `PYTHON_BASE_TAG` | `stratum-python` / `3.12-slim` / `3.12-slim` | Pinned application and base image tags (no `:latest`). |
+| `POSTGRES_IMAGE` / `POSTGRES_VERSION` | `postgres` / `16-alpine` | Pinned PostgreSQL image and tag. |
+| `STRATUM_CACHE_IMAGE` / `STRATUM_CACHE_VERSION` | `valkey/valkey` / `8.1-alpine` | Pinned Valkey image and tag. |
 
 ---
 
-## 6. Senior Hardening & Scalability Baseline
+## 6. Quick Start
 
-* **Multi-Stage Builder Sandboxing:** Production code runs in a stripped image without compilers (`gcc`, `make`, `build-essential`), eradicating compiler attack surfaces in case of intrusion.
-* **Unprivileged Execution:** Runs strictly under unprivileged `appuser` (UID 1000) with virtual environment located at `/opt/venv`.
-* **Signal Forwarding via Tini:** The `tini` supervisor captures and relays POSIX signals (`SIGTERM`), enabling Uvicorn and Gunicorn to gracefully drain in-flight connections without abrupt Docker timeout kills.
-* **Volatile RAM Scratch Space:** Mounts `tmpfs` at `/tmp` (256 MB) with `nosuid,nodev,exec` for volatile storage without persistent storage wear.
-* **Kernel Sandboxing:**
-  * `no-new-privileges: true` enforced on all service containers.
-  * All Linux capabilities dropped (`cap_drop: [ALL]`).
-  * `pids: 200` process limit mitigating fork bomb DoS vectors.
+### 6.1 Production (`multi-org`, `multi-org-dedicated`, `unique-org`, `unique-org-dedicated`)
+
+```bash
+# 1. Configure hardened environment
+cp .env.example .env && chmod 600 .env
+# Edit APP_PROJECT, TENANT_ORG, DB_*, CACHE_PASSWORD
+
+# 2. Build immutable image and launch selected profile
+docker compose --profile multi-org up -d --build
+# Or: --profile multi-org-dedicated
+# Or: --profile unique-org
+# Or: --profile unique-org-dedicated
+# Optional Celery worker in multi-org:
+docker compose --profile multi-org --profile multi-org-worker up -d
+
+# Optional outbound internet egress (production web service ONLY; never standalone):
+docker compose -f docker-compose.yml -f docker-compose.outbound.yml --profile unique-org up -d
+```
+
+### 6.2 Standalone Development (`--profile standalone`)
+
+```bash
+cp .env.example .env && chmod 600 .env
+docker compose --profile standalone up -d --build
+docker compose --profile standalone ps
+docker compose --profile standalone exec app-standalone curl -fsS http://127.0.0.1:8000/health
+```
+
+> [!NOTE]
+> Because `app_internal` sets `internal: true` (zero accidental internet egress), Docker Engine suppresses host port forwarding on containers connected solely to an `internal: true` network. Use `docker compose --profile standalone exec app-standalone curl http://127.0.0.1:8000/health` for internal probes inside the confined bridge.
 
 ---
 
-## 7. Authorship, Governance and License
+## 7. Security Hardening & Shared Responsibility
 
-* **Conceived & Designed:** **Sandra Gabriela Puerto Torres (SGPT)** ([LinkedIn](https://www.linkedin.com/in/sandra-puerto/) · [GitHub](https://github.com/sandra-puerto))
+* **Shared Responsibility (`multi-org` / `unique-org` standard):** Workloads within the same `stratum_${TENANT_ORG}_internal` or `stratum_applications` bridge share a Linux network namespace segment. Stratum provides cross-organization isolation, `DOCKER-USER` egress firewalling (in `stratum-core`), and per-container sandboxing; **operators assume shared responsibility for intra-network lateral risk** and should deploy **`multi-org-dedicated`** or **`unique-org-dedicated`** with dedicated per-service credentials (`<org>_<service>`) for sensitive applications.
+* **Production Info Hygiene:** `src/main.py` disables `/docs`, `/redoc`, and `/openapi.json` when `APP_ENV=production`, strips internal hostnames/exceptions from `/health` HTTP responses, and URL-encodes `CACHE_PASSWORD` via `urllib.parse.quote_plus` in Celery broker URIs.
+
+---
+
+## 8. Authorship, Governance and License
+
+* **Conceived, Designed & Copyrighted:** **Sandra Gabriela Puerto Torres (SGPT)** ([LinkedIn](https://www.linkedin.com/in/sandra-puerto/) · [GitHub](https://github.com/sandra-puerto))
 * **Commercial Distribution:** **Isora Cloud Group (ICG)** ([isora.com.co](https://isora.com.co))
-* **Implementation:** Agentic Engineering with **Google Antigravity AI**
-* **License:** Apache License, Version 2.0 (Apache-2.0).
+* **AI Engineering:** **Google Antigravity AI** (lead agentic architecture & v3.0 hardening) · **DeepSeek** (initial v1 synthesis)
+* **License:** Apache License, Version 2.0 ([Apache-2.0](LICENSE)). See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) for upstream container and dependency licenses.

@@ -3,7 +3,7 @@
 **Repository:** `stratum-python`  
 **Security Operations:** security@isora.com.co  
 **General Contact:** contact@isora.com.co  
-**Revision:** 2.0.0  
+**Revision:** 3.0.0  
 **Status:** Production (Unattended & Scalable)  
 
 ---
@@ -14,9 +14,9 @@ Security updates are provided for the following active revisions:
 
 | Component | Supported Revision | Status |
 |---|---|---|
-| `stratum-python` | 2.0.x | :white_check_mark: Active / Supported |
-| Platform Baseline (Stratum-Core) | 2.x | :white_check_mark: Supported |
-| Legacy Bootstrap Monolith | < 2.0 | :x: Deprecated / Unsupported |
+| `stratum-python` | 3.0.x | :white_check_mark: Active / Supported |
+| Platform Baseline (Stratum-Core) | 3.x | :white_check_mark: Supported |
+| Legacy Releases | < 3.0 | :x: Deprecated / Unsupported |
 
 ---
 
@@ -28,25 +28,29 @@ To report a vulnerability, send an email to:
 
 > **security@isora.com.co**
 
-Include the following information in the report:
-
-1. **Type of vulnerability:** Classification (e.g., privilege escalation, lateral network movement, authentication bypass, container breakout).
-2. **Affected component:** Specify `app`, `worker`, `Dockerfile`, or `docker-compose.yml`.
-3. **Affected revision:** The revision number declared in the component's header (e.g., 2.0.0).
-4. **Description:** A precise description of the issue and the conditions under which it manifests.
-5. **Reproduction steps:** A minimal, reproducible sequence of actions demonstrating the vulnerability.
-6. **Impact assessment:** An evaluation of the potential consequences if left unaddressed.
-7. **Suggested remediation:** Optional. Any proposed patch or mitigation.
+Include:
+1. **Type of vulnerability:** (e.g., lateral movement across `app_internal`, privilege escalation, capability bypass, info leak in probes, credential exposure).
+2. **Affected component:** Specify `app-*`, `worker*`, `postgres`, `valkey`, `Dockerfile`, `src/main.py`, or `docker-compose*.yml`.
+3. **Affected revision:** Declare the revision number (e.g., `3.0.0`).
+4. **Description, reproduction steps, and impact assessment.**
 
 ---
 
 ## 3. Threat Model & Confinement (STRIDE Analysis)
 
 | Threat | Stratum Architectural Countermeasure |
-|:---|:---|
-| **Spoofing** | Workloads authenticate with dedicated database credentials. Reverse proxies validate tenant Host headers. |
-| **Tampering** | Root filesystem is protected; volatile writes are confined to in-memory `tmpfs` mounts (`/tmp`). Privilege escalation is blocked via `no-new-privileges: true`. |
-| **Repudiation** | Client IPs are preserved across Cloudflare Tunnel and NPM via `forwarded_for_headers` and structured application audit logging. |
-| **Information Disclosure** | **Zero Host Ports:** No container binds ports to `0.0.0.0`. Database engines run in isolated subnets with no public internet routes. |
-| **Denial of Service** | Cgroups v2 compute bounds (`mem_limit`, `cpus`, `pids_limit`) prevent resource starvation. In-memory LRU eviction in Redis prevents Out-Of-Memory kernel panics. |
-| **Elevation of Privilege** | All unneeded Linux capabilities are dropped (`cap_drop: [ALL]`). Process runs as non-root `appuser` (UID 1000). Access to `/var/run/docker.sock` is strictly prohibited. |
+|---|---|
+| **Spoofing** | Per-service PostgreSQL `scram-sha-256` roles (`<org>_<service>`), Valkey 8.1 `--aclfile` authentication, and gatekeeper upstream whitelist (`^app-[a-z0-9-]+$`). |
+| **Tampering** | Root filesystems enforce `read_only: true` across **all** services (`app-*`, `worker*`, `postgres`, `valkey`). Production builds bake `/app/src` into the image (no `:rw` bind mounts); `app-standalone` mounts `./src:/app/src:ro`. Volatile writes are confined to `noexec,nosuid,nodev` `tmpfs` mounts. |
+| **Repudiation** | Structured JSON container logging (`10m` × `3`, compressed) and trusted proxy IP preservation at tier-1/tier-2 boundaries. |
+| **Information Disclosure** | **Zero Public Ports (ADR-0007):** `0.0.0.0` and `::` bindings are prohibited (`127.0.0.1` loopback allowed strictly in `standalone`). `src/main.py` disables `/docs`, `/redoc`, `/openapi.json` when `APP_ENV=production` and strips internal hosts/exceptions from `/health`. Valkey credentials are written to `/tmp/users.acl` (`0600`), never passed via `--requirepass` CLI args. |
+| **Denial of Service** | Cgroups v2 `deploy.resources.limits` (`cpus`, `memory`, `pids`) plus `mem_limit`, `memswap_limit`, and `pids_limit` prevent fork bombs and swap exhaustion. Valkey enforces `--maxmemory` below `VALKEY_MEM_LIMIT` with `allkeys-lru`. |
+| **Elevation of Privilege** | Non-root execution (`appuser` `1000:1000` for app/worker, `valkey` `999:1000` for Valkey), `cap_drop: [ALL]`, and `no-new-privileges:true` enforced across all containers. |
+
+---
+
+## 4. Shared Responsibility & Scope Notes
+
+* **Linux Network Namespaces (`DOCKER-USER`):** Network isolation is implemented via Linux kernel namespaces (`internal: true`, `enable_ipv6: false`) and `DOCKER-USER` netfilter chains in `stratum-core`.
+* **Shared Application Segments:** Within standard `multi-org` (`stratum_${TENANT_ORG}_internal`) or standard `unique-org` (`stratum_applications`), peer workloads share an internal bridge. **Operators assume shared responsibility for intra-network lateral risk** and should deploy **`multi-org-dedicated`** or **`unique-org-dedicated`** for high-risk or untrusted workloads.
+* **Upstream Dependencies:** See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) for upstream image/package licenses and nominative `Redis®` RESP fair-use details.

@@ -7,6 +7,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [3.0.0] - 2026-11-22
+
+### Added
+- **5-Scenario Explicit Compose Profiles (`docker-compose.yml`):**
+  * Replaced unprofiled `app` and legacy `all` profile with explicit profiles across all services: `multi-org` (`+ multi-org-worker`), `multi-org-dedicated`, `unique-org`, `unique-org-dedicated`, and `standalone`.
+  * Consolidated shared definitions under YAML anchors (`x-defaults`, `x-app-common`, `x-worker-common`).
+- **Private Dedicated App Network (`app_internal`):**
+  * Added `stratum_${APP_PROJECT:-python}_internal` (`driver: bridge`, `internal: true`, `enable_ipv6: false`) isolating dedicated `postgres`, `valkey`, and `worker` containers away from shared `tenant_network` and `stratum_applications`.
+- **Optional Outbound Override (`docker-compose.outbound.yml`):**
+  * Added opt-in override (off by default) attaching exclusively production web services (`app-multi-org`, `app-unique-org`, `app-multi-org-dedicated`, `app-unique-org-dedicated`) to `stratum_outbound` (`external: true`).
+- **Supply Chain & Governance Tooling:**
+  * Added `.dockerignore`, `renovate.json`, `THIRD-PARTY-NOTICES.md`, `tests/__init__.py`, and expanded `.github/workflows/ci.yml` with `actionlint`, `hadolint`, `gitleaks`, `trivy`, 5-profile + outbound Compose validation matrix, `pytest` unit tests, and live stack smoke tests.
+
+### Changed
+- **Valkey 8.1 Migration (BSD-3-Clause, ADR-0005):**
+  * Replaced `redis:7-alpine` with `valkey/valkey:8.1-alpine` running as non-root `user: "999:1000"`, `read_only: true`, `--aclfile /tmp/users.acl` (`chmod 600`) disabling `ACL`, `CONFIG`, `MODULE`, `DEBUG`, `SHUTDOWN`, `SAVE`, `BGSAVE`, `BGREWRITEAOF`, `REPLICAOF`, and `SLAVEOF`, `--maxmemory-policy allkeys-lru`, `REDISCLI_AUTH` healthcheck, and `VALKEY_MAXMEMORY=192mb` safely below `VALKEY_MEM_LIMIT=256M`.
+- **PostgreSQL 16 Hardening:**
+  * Enforced `password_encryption=scram-sha-256`, `POSTGRES_INITDB_ARGS`, `read_only: true`, `cap_drop: [ALL]`, and `tmpfs` `/tmp` + `/var/run/postgresql` on dedicated `postgres`.
+- **Uniform Tier 3 Environment Contract (`.env.example` & `src/main.py`):**
+  * Standardized `APP_PROJECT`, `TENANT_ORG`, `APP_PORT`, `APP_LOCAL_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `DB_SSLMODE`, `CACHE_HOST`, `CACHE_PORT`, `CACHE_PASSWORD` with backward-compatible fallback in `src/main.py` for `DB_DATABASE`, `DB_USERNAME`, `REDIS_*`.
+  * Pinned all images with zero `:latest` tags (`PYTHON_IMAGE=stratum-python`, `PYTHON_IMAGE_TAG=3.12-slim`, `PYTHON_BASE_TAG=3.12-slim`, `POSTGRES_IMAGE=postgres`, `POSTGRES_VERSION=16-alpine`, `STRATUM_CACHE_IMAGE=valkey/valkey`, `STRATUM_CACHE_VERSION=8.1-alpine`).
+- **Documentation Alignment:**
+  * Transitioned terminology from "Zero Host Ports" to **"Zero Public Ports"** (`ADR-0007`), documented Linux kernel network namespace + `DOCKER-USER` isolation, Shared Responsibility, and mandatory queue-drain instructions prior to Valkey migration.
+
+### Fixed
+- **Celery Worker Entrypoint & Dependencies (`PY-01`, `src/requirements.txt`):**
+  * Fixed `PYTHON_WORKER_ENTRYPOINT` from `celery -A main worker` (which collided with FastAPI's `app` instance) to `celery -A main.celery_app worker --loglevel=info`.
+  * Aligned `src/requirements.txt` (`redis>=6.4.0,<9.0.0`, `celery[redis]>=5.3.6,<6.0.0`) so Kombu 5.7+ RESP transport initializes cleanly against Valkey 8.1.
+  * Added dedicated Celery/RQ `healthcheck:` on `x-worker-common` so workers no longer inherit HTTP `:8000/health`.
+- **Security Hardening (`PY-02`, `PY-03`, `PY-05`):**
+  * Enforced `read_only: true`, `memswap_limit`, and `noexec` `/tmp` across all `app-*` and `worker*` services; removed production `./src:/app/src:rw` bind mount (immutable build code in prod, `:ro` in `app-standalone`); removed duplicate `init: true` where `tini` entrypoint runs in `Dockerfile`.
+  * Disabled `/docs`, `/redoc`, and `/openapi.json` when `APP_ENV=production`, sanitized `/health` error responses, and URL-encoded `CACHE_PASSWORD` via `urllib.parse.quote_plus` in Celery broker URIs.
+
+---
+
 ## [2.0.0] - 2026-11-05
 
 ### Added

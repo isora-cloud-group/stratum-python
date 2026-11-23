@@ -7,7 +7,7 @@
 # Function .......... Multi-stage hardened Python runtime with unprivileged
 #                     execution, signal forwarding via Tini, non-root virtualenv,
 #                     and immutable rootfs compatibility.
-# Revision .......... 3.0.0
+# Revision .......... 3.1.0
 # Status ............ Production
 # ==============================================================================
 

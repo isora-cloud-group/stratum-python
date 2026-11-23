@@ -15,7 +15,7 @@ from unittest.mock import patch
 # Ensure repository root is in sys.path
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
-# Configure test environment variables using the uniform Stratum v3.0.0 contract
+# Configure test environment variables using the uniform Stratum v3.1.0 contract
 os.environ["APP_PROJECT"] = "python-test"
 os.environ["TENANT_ORG"] = "test-tenant"
 os.environ["APP_ENV"] = "testing"
@@ -24,7 +24,9 @@ os.environ["DB_USER"] = "test_tenant_python"
 os.environ["DB_PASSWORD"] = "test-password"
 os.environ["CACHE_HOST"] = "valkey"
 os.environ["CACHE_PORT"] = "6379"
+os.environ["CACHE_USER"] = "test-tenant_python-test"
 os.environ["CACHE_PASSWORD"] = "test-valkey-password"
+os.environ["CACHE_PREFIX"] = "test-tenant_python-test:"
 
 try:
     from fastapi.testclient import TestClient
@@ -53,8 +55,18 @@ class TestStratumPythonAPI(unittest.TestCase):
             os.environ["DB_PASSWORD"] = "test-password"
             os.environ["CACHE_HOST"] = "valkey"
             os.environ["CACHE_PORT"] = "6379"
+            os.environ["CACHE_USER"] = "test-tenant_python-test"
             os.environ["CACHE_PASSWORD"] = "test-valkey-password"
-            for legacy_var in ("DB_DATABASE", "DB_USERNAME", "REDIS_HOST", "REDIS_PORT", "REDIS_PASSWORD"):
+            os.environ["CACHE_PREFIX"] = "test-tenant_python-test:"
+            for legacy_var in (
+                "DB_DATABASE",
+                "DB_USERNAME",
+                "REDIS_HOST",
+                "REDIS_PORT",
+                "REDIS_USERNAME",
+                "REDIS_PASSWORD",
+                "REDIS_PREFIX",
+            ):
                 os.environ.pop(legacy_var, None)
             importlib.reload(main_mod)
 
@@ -65,7 +77,7 @@ class TestStratumPythonAPI(unittest.TestCase):
         self.assertEqual(data["service"], "stratum-python")
         self.assertEqual(data["project"], "python-test")
         self.assertEqual(data["workload"], "python-suite")
-        self.assertEqual(data["version"], "3.0.0")
+        self.assertEqual(data["version"], "3.1.0")
         self.assertEqual(data["status"], "OPERATIONAL")
         self.assertEqual(data["tenant"], "test-tenant")
         self.assertEqual(data["environment"], "testing")
@@ -95,21 +107,33 @@ class TestStratumPythonAPI(unittest.TestCase):
         self.assertIn("worker", data["components"])
 
     def test_legacy_env_fallback_support(self):
-        for key in ("DB_NAME", "DB_USER", "CACHE_HOST", "CACHE_PORT", "CACHE_PASSWORD"):
+        for key in (
+            "DB_NAME",
+            "DB_USER",
+            "CACHE_HOST",
+            "CACHE_PORT",
+            "CACHE_USER",
+            "CACHE_PASSWORD",
+            "CACHE_PREFIX",
+        ):
             os.environ.pop(key, None)
         os.environ["DB_DATABASE"] = "legacy_db"
         os.environ["DB_USERNAME"] = "legacy_user"
         os.environ["REDIS_HOST"] = "legacy-redis"
         os.environ["REDIS_PORT"] = "6380"
+        os.environ["REDIS_USERNAME"] = "legacy_acl_user"
         os.environ["REDIS_PASSWORD"] = "legacy-secret"
+        os.environ["REDIS_PREFIX"] = "legacy_prefix:"
         reloaded = importlib.reload(main_mod)
         self.assertEqual(reloaded.DB_NAME, "legacy_db")
         self.assertEqual(reloaded.DB_USER, "legacy_user")
         self.assertEqual(reloaded.CACHE_HOST, "legacy-redis")
         self.assertEqual(reloaded.CACHE_PORT, 6380)
+        self.assertEqual(reloaded.CACHE_USER, "legacy_acl_user")
         self.assertEqual(reloaded.CACHE_PASSWORD, "legacy-secret")
+        self.assertEqual(reloaded.CACHE_PREFIX, "legacy_prefix:")
 
-    def test_optional_cache_password_unique_org_standby(self):
+    def test_standby_when_credentials_unset(self):
         os.environ["DB_PASSWORD"] = ""
         os.environ["CACHE_PASSWORD"] = ""
         reloaded = importlib.reload(main_mod)
@@ -122,14 +146,27 @@ class TestStratumPythonAPI(unittest.TestCase):
         self.assertEqual(body["components"]["cache"]["engine"], "valkey")
         self.assertEqual(body["components"]["worker"]["status"], "STANDBY")
 
-    def test_celery_broker_url_encodes_special_characters(self):
+    def test_celery_broker_url_and_acl_prefix_config(self):
+        os.environ["CACHE_USER"] = "acme_py"
         os.environ["CACHE_PASSWORD"] = "p@ss:w/ord#1?"
+        os.environ["CACHE_PREFIX"] = "acme_py:"
         reloaded = importlib.reload(main_mod)
         uri = reloaded.build_celery_broker_url()
         self.assertIn("p%40ss%3Aw%2Ford%231%3F", uri)
-        self.assertTrue(uri.startswith("redis://:"))
+        self.assertTrue(uri.startswith("redis://acme_py:"))
         self.assertIsNotNone(reloaded.celery_app)
+        self.assertFalse(reloaded.celery_app.conf.worker_enable_remote_control)
+        self.assertFalse(reloaded.celery_app.conf.worker_send_task_events)
+        self.assertEqual(
+            reloaded.celery_app.conf.broker_transport_options.get("global_keyprefix"),
+            "acme_py:",
+        )
         self.assertEqual(reloaded.celery_ping(), "pong")
+
+        # Without username fallback
+        os.environ["CACHE_USER"] = ""
+        reloaded2 = importlib.reload(main_mod)
+        self.assertTrue(reloaded2.build_celery_broker_url().startswith("redis://:"))
 
     def test_production_hides_docs_and_sanitizes_health_errors(self):
         os.environ["APP_ENV"] = "production"

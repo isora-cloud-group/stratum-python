@@ -7,29 +7,29 @@
 # Component ......... python-workload
 # Function .......... Sovereign Python application server (FastAPI, Django,
 #                     Flask, Celery) operating as a Tier 3 consumer workload
-#                     across explicit Stratum deployment profiles.
+#                     across three exclusive Stratum deployment modes:
+#                       1) delegated  (--profile delegated)
+#                       2) isolated   (--profile isolated)
+#                       3) test       (--profile test)
+#                     Optional mode-scoped Celery/RQ worker profiles:
+#                       --profile delegated-worker
+#                       --profile isolated-worker | --profile test-worker
 # Artifact .......... docker-compose.yml
-# Revision .......... 3.0.0
+# Revision .......... 3.1.0
 # Status ............ Production (Unattended & Scalable)
 #
 # ----------------------------------------------------------------------------
 # 1. ARCHITECTURAL CONTRACT & EXPLICIT PROFILES
 # ----------------------------------------------------------------------------
-# - Zero Unprofiled Services:
-#     * Every service declares explicit `profiles:` (legacy `all` removed).
-#     * Supported scenarios:
-#         - `multi-org` (+ optional `multi-org-worker`)
-#         - `multi-org-dedicated`
-#         - `unique-org`
-#         - `unique-org-dedicated`
-#         - `standalone` (local dev, bound strictly to 127.0.0.1)
-# - Zero Public Ports (`0.0.0.0` / `::` prohibited; `127.0.0.1` ONLY in standalone).
+# - Zero Unprofiled Services: Every service explicitly declares `profiles:`.
+# - Exclusive Modes: Never combine delegated, isolated, and test concurrently.
+# - Zero Public Ports (`0.0.0.0` / `::` prohibited; `127.0.0.1` ONLY in test).
 # - Network Confinement:
-#     * `app-multi-org` / `worker-multi-org`: `tenant_network` (`external: true`)
-#     * `app-unique-org`: `stratum_applications` (`external: true`, alias `app-${APP_PROJECT}`)
-#     * `*-dedicated`: web dual-homed + `app_internal` (`internal: true`); `worker`, `postgres`, `valkey` ONLY in `app_internal`
-#     * `app-standalone`: confined to `app_internal` + `127.0.0.1:${APP_LOCAL_PORT:-8000}:8000`
-#     * Optional external egress: attach ONLY production web service via `docker-compose.outbound.yml`.
+#     * `app-delegated` / `worker-delegated`: `tenant_network` (`external: true`)
+#     * `app-isolated`: dual-homed `tenant_network` + `app_internal` (`internal: true`)
+#     * `worker-dedicated`, `postgres`, `valkey`: `app_internal` (`internal: true`) ONLY
+#     * `app-test`: `app_internal` + `test_local` (`enable_icc=false`, `127.0.0.1`)
+#     * Optional external egress: `delegated` / `isolated` web only via `docker-compose.outbound.yml`.
 # ============================================================================
 
 x-defaults: &defaults
@@ -60,10 +60,14 @@ x-app-env: &app-env
   DB_SSLMODE: "${DB_SSLMODE:-prefer}"
   CACHE_HOST: "${CACHE_HOST:-valkey}"
   CACHE_PORT: "${CACHE_PORT:-6379}"
-  CACHE_PASSWORD: "${CACHE_PASSWORD:-}"
+  CACHE_USER: "${CACHE_USER:-${TENANT_ORG:-tenant}_${APP_PROJECT:-python}}"
+  CACHE_PASSWORD: "${CACHE_PASSWORD:?CACHE_PASSWORD required}"
+  CACHE_PREFIX: "${CACHE_PREFIX:-${TENANT_ORG:-tenant}_${APP_PROJECT:-python}:}"
   REDIS_HOST: "${CACHE_HOST:-valkey}"
   REDIS_PORT: "${CACHE_PORT:-6379}"
-  REDIS_PASSWORD: "${CACHE_PASSWORD:-}"
+  REDIS_USERNAME: "${CACHE_USER:-${TENANT_ORG:-tenant}_${APP_PROJECT:-python}}"
+  REDIS_PASSWORD: "${CACHE_PASSWORD:?CACHE_PASSWORD required}"
+  REDIS_PREFIX: "${CACHE_PREFIX:-${TENANT_ORG:-tenant}_${APP_PROJECT:-python}:}"
 
 x-app-labels: &app-labels
   org.opencontainers.image.authors: "Sandra Gabriela Puerto Torres / Isora Cloud Group <contact@isora.com.co>"
@@ -75,8 +79,9 @@ x-app-labels: &app-labels
   com.stratum-core.workload: "python-suite"
   com.stratum-core.project: "${APP_PROJECT:-python}"
   com.stratum-core.organization: "${TENANT_ORG:-tenant}"
-  com.stratum-core.revision: "3.0.0"
+  com.stratum-core.revision: "3.1.0"
   com.stratum-core.slogan: "Isolation by design, not by discipline."
+  stratum.org: "${TENANT_ORG:-tenant}"
 
 x-app-common: &app-common
   <<: *defaults
@@ -85,7 +90,7 @@ x-app-common: &app-common
     dockerfile: Dockerfile
     args:
       PYTHON_BASE_TAG: ${PYTHON_BASE_TAG:-3.12-slim}
-  image: ${PYTHON_IMAGE:-stratum-python}:${PYTHON_IMAGE_TAG:-3.12-slim}
+  image: ${PYTHON_IMAGE:-stratum-python}:${PYTHON_IMAGE_TAG:-3.1.0}
   pull_policy: build
   read_only: true
   environment:
@@ -121,7 +126,7 @@ x-worker-env: &worker-env
   APP_ENV: "${APP_ENV:-production}"
   APP_PROJECT: "${APP_PROJECT:-python}"
   TENANT_ORG: "${TENANT_ORG:-tenant}"
-  PYTHON_ENTRYPOINT: "${PYTHON_WORKER_ENTRYPOINT:-celery -A main.celery_app worker --loglevel=info}"
+  PYTHON_ENTRYPOINT: "${PYTHON_WORKER_ENTRYPOINT:-celery -A main.celery_app worker --loglevel=info --without-gossip --without-mingle --without-heartbeat}"
   DB_CONNECTION: "${DB_CONNECTION:-pgsql}"
   DB_HOST: "${DB_HOST:-stratum-database-nginx}"
   DB_PORT: "${DB_PORT:-5432}"
@@ -133,10 +138,14 @@ x-worker-env: &worker-env
   DB_SSLMODE: "${DB_SSLMODE:-prefer}"
   CACHE_HOST: "${CACHE_HOST:-valkey}"
   CACHE_PORT: "${CACHE_PORT:-6379}"
-  CACHE_PASSWORD: "${CACHE_PASSWORD:-}"
+  CACHE_USER: "${CACHE_USER:-${TENANT_ORG:-tenant}_${APP_PROJECT:-python}}"
+  CACHE_PASSWORD: "${CACHE_PASSWORD:?CACHE_PASSWORD required}"
+  CACHE_PREFIX: "${CACHE_PREFIX:-${TENANT_ORG:-tenant}_${APP_PROJECT:-python}:}"
   REDIS_HOST: "${CACHE_HOST:-valkey}"
   REDIS_PORT: "${CACHE_PORT:-6379}"
-  REDIS_PASSWORD: "${CACHE_PASSWORD:-}"
+  REDIS_USERNAME: "${CACHE_USER:-${TENANT_ORG:-tenant}_${APP_PROJECT:-python}}"
+  REDIS_PASSWORD: "${CACHE_PASSWORD:?CACHE_PASSWORD required}"
+  REDIS_PREFIX: "${CACHE_PREFIX:-${TENANT_ORG:-tenant}_${APP_PROJECT:-python}:}"
 
 x-worker-labels: &worker-labels
   org.opencontainers.image.authors: "Sandra Gabriela Puerto Torres / Isora Cloud Group <contact@isora.com.co>"
@@ -148,8 +157,9 @@ x-worker-labels: &worker-labels
   com.stratum-core.workload: "python-worker"
   com.stratum-core.project: "${APP_PROJECT:-python}"
   com.stratum-core.organization: "${TENANT_ORG:-tenant}"
-  com.stratum-core.revision: "3.0.0"
+  com.stratum-core.revision: "3.1.0"
   com.stratum-core.slogan: "Isolation by design, not by discipline."
+  stratum.org: "${TENANT_ORG:-tenant}"
 
 x-worker-common: &worker-common
   <<: *defaults
@@ -158,7 +168,7 @@ x-worker-common: &worker-common
     dockerfile: Dockerfile
     args:
       PYTHON_BASE_TAG: ${PYTHON_BASE_TAG:-3.12-slim}
-  image: ${PYTHON_IMAGE:-stratum-python}:${PYTHON_IMAGE_TAG:-3.12-slim}
+  image: ${PYTHON_IMAGE:-stratum-python}:${PYTHON_IMAGE_TAG:-3.1.0}
   pull_policy: build
   read_only: true
   environment:
@@ -181,7 +191,9 @@ x-worker-common: &worker-common
       reservations:
         memory: "${PYTHON_MEM_RESERVATION:-128M}"
   healthcheck:
-    test: ["CMD-SHELL", "if pgrep -f '[c]elery.*worker' >/dev/null; then celery -A main.celery_app inspect ping --timeout=3 >/dev/null 2>&1 || exit 1; else pgrep -f '[r]q' >/dev/null || exit 1; fi"]
+    test:
+      - CMD-SHELL
+      - "(pgrep -f '[c]elery.*worker' >/dev/null || pgrep -f '[r]q' >/dev/null) && python -c \"import os, redis; redis.Redis(host=os.environ.get('CACHE_HOST','valkey'), port=int(os.environ.get('CACHE_PORT','6379')), username=os.environ.get('CACHE_USER') or None, password=os.environ.get('CACHE_PASSWORD') or None, socket_connect_timeout=2).ping()\" >/dev/null 2>&1"
     interval: 15s
     timeout: 8s
     retries: 3
@@ -194,14 +206,14 @@ name: stratum-app-${TENANT_ORG:-tenant}-${APP_PROJECT:-python}
 services:
 
   # --------------------------------------------------------------------------
-  # 1. Multi-Org Python Application (Shared Org Island Network)
+  # 1. Delegated Python Application (stratum-org island + Core DB + Org Valkey ACL)
   # --------------------------------------------------------------------------
-  app-multi-org:
+  app-delegated:
     <<: *app-common
-    container_name: stratum-app-${TENANT_ORG:-tenant}-${APP_PROJECT:-python}
+    container_name: stratum-app-${TENANT_ORG:-tenant}-${APP_PROJECT:-python}-delegated
     environment:
       <<: *app-env
-      TENANT_ORG: "${TENANT_ORG:-tenant}"
+      TENANT_ORG: "${TENANT_ORG:?TENANT_ORG is required in delegated mode}"
     networks:
       tenant_network:
         aliases:
@@ -209,39 +221,36 @@ services:
           - stratum-app-${APP_PROJECT:-python}
           - stratum-app-${TENANT_ORG:-tenant}-${APP_PROJECT:-python}
     profiles:
-      - multi-org
+      - delegated
     labels:
       <<: *app-labels
-      com.stratum-core.scenario: "multi-org"
+      stratum.mode: "delegated"
+      stratum.role: "app"
 
-  # --------------------------------------------------------------------------
-  # 2. Unique-Org Python Application (Mono-Org Gatekeeper Applications Network)
-  # --------------------------------------------------------------------------
-  app-unique-org:
-    <<: *app-common
-    container_name: stratum-app-${APP_PROJECT:-python}
+  worker-delegated:
+    <<: *worker-common
+    container_name: stratum-app-${TENANT_ORG:-tenant}-${APP_PROJECT:-python}-worker-delegated
     environment:
-      <<: *app-env
-      CACHE_PASSWORD: "${CACHE_PASSWORD:-}"
+      <<: *worker-env
+      TENANT_ORG: "${TENANT_ORG:?TENANT_ORG is required in delegated mode}"
     networks:
-      stratum_applications:
-        aliases:
-          - app-${APP_PROJECT:-python}
+      - tenant_network
     profiles:
-      - unique-org
+      - delegated-worker
     labels:
-      <<: *app-labels
-      com.stratum-core.scenario: "unique-org"
+      <<: *worker-labels
+      stratum.mode: "delegated"
+      stratum.role: "worker"
 
   # --------------------------------------------------------------------------
-  # 3. Multi-Org Dedicated Python Application (Dual-Homed: Tenant + App Internal)
+  # 2. Isolated Python Application (Dual-Homed: Tenant Network + App Internal)
   # --------------------------------------------------------------------------
-  app-multi-org-dedicated:
+  app-isolated:
     <<: *app-common
-    container_name: stratum-app-${TENANT_ORG:-tenant}-${APP_PROJECT:-python}-dedicated
+    container_name: stratum-app-${TENANT_ORG:-tenant}-${APP_PROJECT:-python}-isolated
     environment:
       <<: *app-env
-      TENANT_ORG: "${TENANT_ORG:-tenant}"
+      TENANT_ORG: "${TENANT_ORG:?TENANT_ORG is required in isolated mode}"
       DB_HOST: "postgres"
       DB_PORT: "5432"
       CACHE_HOST: "valkey"
@@ -261,47 +270,18 @@ services:
           - stratum-app-${TENANT_ORG:-tenant}-${APP_PROJECT:-python}
       app_internal: {}
     profiles:
-      - multi-org-dedicated
+      - isolated
     labels:
       <<: *app-labels
-      com.stratum-core.scenario: "multi-org-dedicated"
+      stratum.mode: "isolated"
+      stratum.role: "app"
 
   # --------------------------------------------------------------------------
-  # 4. Unique-Org Dedicated Python Application (Dual-Homed: Apps + App Internal)
+  # 3. Test Python Application (Local Development & CI — Bound Strictly to 127.0.0.1)
   # --------------------------------------------------------------------------
-  app-unique-org-dedicated:
+  app-test:
     <<: *app-common
-    container_name: stratum-app-${APP_PROJECT:-python}-dedicated
-    environment:
-      <<: *app-env
-      DB_HOST: "postgres"
-      DB_PORT: "5432"
-      CACHE_HOST: "valkey"
-      CACHE_PORT: "6379"
-      REDIS_HOST: "valkey"
-      REDIS_PORT: "6379"
-    depends_on:
-      postgres:
-        condition: service_healthy
-      valkey:
-        condition: service_healthy
-    networks:
-      stratum_applications:
-        aliases:
-          - app-${APP_PROJECT:-python}
-      app_internal: {}
-    profiles:
-      - unique-org-dedicated
-    labels:
-      <<: *app-labels
-      com.stratum-core.scenario: "unique-org-dedicated"
-
-  # --------------------------------------------------------------------------
-  # 5. Standalone Development Python Application (Bound Strictly to 127.0.0.1)
-  # --------------------------------------------------------------------------
-  app-standalone:
-    <<: *app-common
-    container_name: stratum-app-${APP_PROJECT:-python}-standalone
+    container_name: stratum-app-${TENANT_ORG:-tenant}-${APP_PROJECT:-python}-test
     ports:
       - "127.0.0.1:${APP_LOCAL_PORT:-8000}:8000"
     volumes:
@@ -320,40 +300,23 @@ services:
       valkey:
         condition: service_healthy
     networks:
-      standalone_local: {}
+      test_local: {}
       app_internal:
         aliases:
           - app-${APP_PROJECT:-python}
     profiles:
-      - standalone
+      - test
     labels:
       <<: *app-labels
-      com.stratum-core.scenario: "standalone"
+      stratum.mode: "test"
+      stratum.role: "app"
 
   # --------------------------------------------------------------------------
-  # 6. Multi-Org Asynchronous Celery Worker (Shared Org Island Network)
+  # 4. Isolated / Test Celery Worker (Confined Strictly to app_internal)
   # --------------------------------------------------------------------------
-  worker-multi-org:
+  worker-dedicated:
     <<: *worker-common
-    container_name: stratum-app-${TENANT_ORG:-tenant}-${APP_PROJECT:-python}-worker
-    environment:
-      <<: *worker-env
-      TENANT_ORG: "${TENANT_ORG:-tenant}"
-      CACHE_PASSWORD: "${CACHE_PASSWORD:-}"
-    networks:
-      - tenant_network
-    profiles:
-      - multi-org-worker
-    labels:
-      <<: *worker-labels
-      com.stratum-core.scenario: "multi-org"
-
-  # --------------------------------------------------------------------------
-  # 6. Dedicated / Standalone Celery Worker (Confined Strictly to app_internal)
-  # --------------------------------------------------------------------------
-  worker:
-    <<: *worker-common
-    container_name: stratum-app-${TENANT_ORG:-tenant}-${APP_PROJECT:-python}-dedicated-worker
+    container_name: stratum-app-${TENANT_ORG:-tenant}-${APP_PROJECT:-python}-worker-dedicated
     environment:
       <<: *worker-env
       DB_HOST: "postgres"
@@ -370,14 +333,14 @@ services:
     networks:
       - app_internal
     profiles:
-      - multi-org-dedicated
-      - unique-org-dedicated
-      - standalone
+      - isolated-worker
+      - test-worker
     labels:
       <<: *worker-labels
+      stratum.role: "worker"
 
   # --------------------------------------------------------------------------
-  # 7. Dedicated PostgreSQL 16 (scram-sha-256, Confined to app_internal)
+  # 5. Isolated / Test PostgreSQL 16 (scram-sha-256, Confined to app_internal)
   # --------------------------------------------------------------------------
   postgres:
     <<: *defaults
@@ -432,9 +395,8 @@ services:
       retries: 5
       start_period: 15s
     profiles:
-      - multi-org-dedicated
-      - unique-org-dedicated
-      - standalone
+      - isolated
+      - test
     labels:
       org.opencontainers.image.authors: "Sandra Gabriela Puerto Torres / Isora Cloud Group <contact@isora.com.co>"
       org.opencontainers.image.vendor: "Isora Cloud Group"
@@ -442,14 +404,16 @@ services:
       com.isora.security: "security@isora.com.co"
       com.stratum-core.repository: "stratum-python"
       com.stratum-core.component: "consumer-workload"
-      com.stratum-core.workload: "dedicated-postgres"
+      com.stratum-core.workload: "isolated-postgres"
       com.stratum-core.project: "${APP_PROJECT:-python}"
       com.stratum-core.organization: "${TENANT_ORG:-tenant}"
-      com.stratum-core.revision: "3.0.0"
+      com.stratum-core.revision: "3.1.0"
       com.stratum-core.slogan: "Isolation by design, not by discipline."
+      stratum.org: "${TENANT_ORG:-tenant}"
+      stratum.role: "isolated-postgres"
 
   # --------------------------------------------------------------------------
-  # 8. Dedicated Valkey 8.1 ACL Engine (BSD-3-Clause, Confined to app_internal)
+  # 6. Isolated / Test Valkey 8.1 ACL Engine (Confined to app_internal)
   # --------------------------------------------------------------------------
   valkey:
     <<: *defaults
@@ -460,17 +424,21 @@ services:
     read_only: true
     environment:
       TZ: "${TZ:-UTC}"
-      VALKEY_PASSWORD: "${CACHE_PASSWORD:-}"
+      VALKEY_APP_USER: "${CACHE_USER:-${TENANT_ORG:-tenant}_${APP_PROJECT:-python}}"
+      VALKEY_APP_PASSWORD: "${CACHE_PASSWORD:?CACHE_PASSWORD is required for isolated/test Valkey}"
+      VALKEY_APP_PREFIX: "${CACHE_PREFIX:-${TENANT_ORG:-tenant}_${APP_PROJECT:-python}:}"
+      VALKEY_HEALTHCHECK_PASSWORD: "${VALKEY_HEALTHCHECK_PASSWORD:?VALKEY_HEALTHCHECK_PASSWORD is required for isolated/test Valkey}"
     entrypoint:
       - /bin/sh
       - -c
       - |
-        if [ -z "$$VALKEY_PASSWORD" ]; then
-          echo "ERROR: CACHE_PASSWORD must be set in .env for dedicated Valkey" >&2
-          exit 1
-        fi
         umask 077
-        printf 'user default on >%s ~* &* +@all -acl -config -module -debug -shutdown -save -bgsave -bgrewriteaof -replicaof -slaveof\n' "$$VALKEY_PASSWORD" > /tmp/users.acl
+        {
+          printf 'user default off\n'
+          printf 'user healthcheck on >%s -@all +ping\n' "$$VALKEY_HEALTHCHECK_PASSWORD"
+          printf 'user %s on >%s ~%s* &%s* +@all -@dangerous -acl -config -module -debug -shutdown -flushall -flushdb -save -bgsave -bgrewriteaof -replicaof -slaveof -keys\n' \
+            "$$VALKEY_APP_USER" "$$VALKEY_APP_PASSWORD" "$$VALKEY_APP_PREFIX" "$$VALKEY_APP_PREFIX"
+        } > /tmp/users.acl
         chmod 600 /tmp/users.acl
         exec valkey-server --aclfile /tmp/users.acl --save "" --appendonly no --maxmemory "${VALKEY_MAXMEMORY:-192mb}" --maxmemory-policy "${VALKEY_MAXMEMORY_POLICY:-allkeys-lru}" --tcp-backlog 511 --timeout 300 --dir /data
     networks:
@@ -499,15 +467,14 @@ services:
         reservations:
           memory: "32M"
     healthcheck:
-      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$VALKEY_PASSWORD\" valkey-cli ping | grep -q PONG"]
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$VALKEY_HEALTHCHECK_PASSWORD\" valkey-cli --user healthcheck ping | grep -q PONG"]
       interval: 5s
       timeout: 3s
       retries: 3
       start_period: 3s
     profiles:
-      - multi-org-dedicated
-      - unique-org-dedicated
-      - standalone
+      - isolated
+      - test
     labels:
       org.opencontainers.image.authors: "Sandra Gabriela Puerto Torres / Isora Cloud Group <contact@isora.com.co>"
       org.opencontainers.image.vendor: "Isora Cloud Group"
@@ -515,19 +482,17 @@ services:
       com.isora.security: "security@isora.com.co"
       com.stratum-core.repository: "stratum-python"
       com.stratum-core.component: "consumer-workload"
-      com.stratum-core.workload: "dedicated-valkey"
+      com.stratum-core.workload: "isolated-valkey"
       com.stratum-core.project: "${APP_PROJECT:-python}"
       com.stratum-core.organization: "${TENANT_ORG:-tenant}"
-      com.stratum-core.revision: "3.0.0"
+      com.stratum-core.revision: "3.1.0"
       com.stratum-core.slogan: "Isolation by design, not by discipline."
+      stratum.org: "${TENANT_ORG:-tenant}"
+      stratum.role: "isolated-valkey"
 
 networks:
   tenant_network:
     name: ${TENANT_NETWORK:-stratum_${TENANT_ORG:-tenant}_internal}
-    external: true
-
-  stratum_applications:
-    name: ${STRATUM_APPLICATIONS_NETWORK:-stratum_applications}
     external: true
 
   app_internal:
@@ -535,13 +500,19 @@ networks:
     driver: bridge
     internal: true
     enable_ipv6: false
+    labels:
+      stratum.org: "${TENANT_ORG:-tenant}"
+      stratum.role: "app-internal"
 
-  standalone_local:
-    name: ${APP_STANDALONE_NETWORK:-stratum_${APP_PROJECT:-python}_standalone_local}
+  test_local:
+    name: ${APP_TEST_NETWORK:-stratum_${APP_PROJECT:-python}_test_local}
     driver: bridge
     enable_ipv6: false
     driver_opts:
       com.docker.network.bridge.enable_icc: "false"
+    labels:
+      stratum.org: "${TENANT_ORG:-tenant}"
+      stratum.role: "test-local"
 
 volumes:
   postgres_data:

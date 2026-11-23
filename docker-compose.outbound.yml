@@ -3,35 +3,26 @@
 # Repository: stratum-python
 # Isolation by design, not by discipline.
 # ============================================================================
-# Attaches EXCLUSIVELY the production web service (`app-multi-org`,
-# `app-unique-org`, `app-multi-org-dedicated`, `app-unique-org-dedicated`)
-# to `stratum_outbound` (`external: true`, enable_icc=false, DOCKER-USER filtered
-# in stratum-core) when outbound HTTP/HTTPS APIs or SMTP are explicitly
-# justified by the operator.
-# Workers and persistence engines (`postgres`, `valkey`) NEVER attach here.
-# NEVER combine with `--profile standalone`.
+# Attaches EXCLUSIVELY the active production web service (`delegated` or
+# `isolated`) to `stratum_outbound` (`external: true`, enable_icc=false,
+# DOCKER-USER filtered in stratum-core) when outbound HTTPS/SMTP is justified.
+# Workers, engines (`postgres`, `valkey`), and `test` mode NEVER attach here.
 #
 # Usage:
-#   docker compose -f docker-compose.yml -f docker-compose.outbound.yml --profile multi-org up -d
-#   docker compose -f docker-compose.yml -f docker-compose.outbound.yml --profile multi-org-dedicated up -d
-#   docker compose -f docker-compose.yml -f docker-compose.outbound.yml --profile unique-org up -d
-#   docker compose -f docker-compose.yml -f docker-compose.outbound.yml --profile unique-org-dedicated up -d
+#   docker compose -f docker-compose.yml -f docker-compose.outbound.yml --profile delegated up -d
+#   docker compose -f docker-compose.yml -f docker-compose.outbound.yml --profile isolated up -d
 # ============================================================================
 
 services:
-  app-multi-org:
+  app-delegated:
+    profiles:
+      - delegated
     networks:
       stratum_outbound: {}
 
-  app-unique-org:
-    networks:
-      stratum_outbound: {}
-
-  app-multi-org-dedicated:
-    networks:
-      stratum_outbound: {}
-
-  app-unique-org-dedicated:
+  app-isolated:
+    profiles:
+      - isolated
     networks:
       stratum_outbound: {}
 

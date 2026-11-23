@@ -51,19 +51,23 @@ DB_SSLMODE = os.getenv("DB_SSLMODE", "prefer")
 # Valkey 8.1 RESP2/RESP3 configuration (reads uniform CACHE_* with REDIS_* fallback)
 CACHE_HOST = os.getenv("CACHE_HOST") or os.getenv("REDIS_HOST") or "valkey"
 CACHE_PORT = int(os.getenv("CACHE_PORT") or os.getenv("REDIS_PORT") or "6379")
+CACHE_USER = os.getenv("CACHE_USER") or os.getenv("REDIS_USERNAME") or ""
 CACHE_PASSWORD = os.getenv("CACHE_PASSWORD") or os.getenv("REDIS_PASSWORD") or ""
+CACHE_PREFIX = os.getenv("CACHE_PREFIX") or os.getenv("REDIS_PREFIX") or ""
 
 # Nominative compatibility aliases for downstream modules
 DB_DATABASE = DB_NAME
 DB_USERNAME = DB_USER
 REDIS_HOST = CACHE_HOST
 REDIS_PORT = CACHE_PORT
+REDIS_USERNAME = CACHE_USER
 REDIS_PASSWORD = CACHE_PASSWORD
+REDIS_PREFIX = CACHE_PREFIX
 
 app = FastAPI(
     title="Stratum Python Sovereign Workload",
     description="Enterprise Python 3.12+ runtime for Stratum Multi-Tenant Architecture",
-    version="3.0.0",
+    version="3.1.0",
     docs_url=None if IS_PRODUCTION else "/docs",
     redoc_url=None if IS_PRODUCTION else "/redoc",
     openapi_url=None if IS_PRODUCTION else "/openapi.json",
@@ -73,16 +77,19 @@ START_TIME = time.time()
 
 
 def build_celery_broker_url() -> str:
-    """Builds an RFC-3986 encoded RESP broker URI for Valkey / Celery."""
-    if CACHE_PASSWORD:
-        encoded_pw = quote_plus(CACHE_PASSWORD)
-        return f"redis://:{encoded_pw}@{CACHE_HOST}:{CACHE_PORT}/0"
+    """Builds an RFC-3986 encoded RESP broker URI with ACL user/password for Valkey / Celery."""
+    user = quote_plus(CACHE_USER) if CACHE_USER else ""
+    pw = quote_plus(CACHE_PASSWORD) if CACHE_PASSWORD else ""
+    if user or pw:
+        return f"redis://{user}:{pw}@{CACHE_HOST}:{CACHE_PORT}/0"
     return f"redis://{CACHE_HOST}:{CACHE_PORT}/0"
 
 
 # Background Celery application initialization for worker containers
+# Configured for Valkey 8.1 prefix-scoped ACLs (disabled pidbox gossip/mingle/remote control)
 if HAS_CELERY and Celery is not None:
     broker_url = build_celery_broker_url()
+    transport_opts: Dict[str, Any] = {"global_keyprefix": CACHE_PREFIX} if CACHE_PREFIX else {}
     celery_app = Celery("main", broker=broker_url, backend=broker_url)
     celery_app.conf.update(
         task_serializer="json",
@@ -90,6 +97,10 @@ if HAS_CELERY and Celery is not None:
         result_serializer="json",
         timezone=os.getenv("TZ", "UTC"),
         enable_utc=True,
+        worker_enable_remote_control=False,
+        worker_send_task_events=False,
+        broker_transport_options=transport_opts,
+        result_backend_transport_options=transport_opts,
     )
 
     @celery_app.task(name="main.ping")
@@ -144,6 +155,7 @@ def check_cache() -> Dict[str, Any]:
         client = redis.Redis(
             host=CACHE_HOST,
             port=CACHE_PORT,
+            username=CACHE_USER or None,
             password=CACHE_PASSWORD,
             socket_connect_timeout=2,
             socket_timeout=2,
@@ -203,7 +215,7 @@ def root():
         "project": APP_PROJECT,
         "workload": "python-suite",
         "pattern": "Stratum Sovereign Consumer (Tier 3)",
-        "version": "3.0.0",
+        "version": "3.1.0",
         "status": "OPERATIONAL",
         "tenant": TENANT_ORG,
         "environment": APP_ENV,

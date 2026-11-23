@@ -236,7 +236,7 @@ def health(response: Response):
     cache_status = check_cache()
     celery_status = check_celery()
 
-    # In decoupled microservices or brokerless unique-org APIs, STANDBY is healthy
+    # In decoupled microservices or brokerless delegated APIs, STANDBY is healthy
     is_healthy = db_status.get("status") in ["CONNECTED", "STANDBY"] and cache_status.get("status") in [
         "CONNECTED",
         "STANDBY",

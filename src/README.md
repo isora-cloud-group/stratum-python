@@ -7,14 +7,14 @@ This directory hosts source code for enterprise Python applications (FastAPI, Dj
 ## 1. Usage Patterns
 
 ### Mode 1: Immutable Build Copy (Production)
-Production containers (`multi-org`, `multi-org-dedicated`, `unique-org`, `unique-org-dedicated`) bake `src/` into `/app/src` at image build time and run with `read_only: true` and zero host bind mounts.
+Production containers (`delegated`, `isolated`) bake `src/` into `/app/src` at image build time and run with `read_only: true` and zero host bind mounts.
 
-### Mode 2: Local Read-Only Mount (`standalone`)
-In `--profile standalone`, `./src:/app/src:ro` is mounted read-only into `app-standalone` so local code changes are reflected without allowing container processes to mutate host source files.
+### Mode 2: Local Read-Only Mount (`test`)
+In `--profile test`, `./src:/app/src:ro` is mounted read-only into `app-test` so local code changes are reflected without allowing container processes to mutate host source files.
 
 ### Mode 3: Dependency Resolution & Entrypoints
 Place runtime dependencies in `src/requirements.txt` (installed into `/opt/venv` in the multi-stage `Dockerfile`).
-Configure `PYTHON_ENTRYPOINT` and `PYTHON_WORKER_ENTRYPOINT` in `.env` (default worker: `celery -A main.celery_app worker --loglevel=info`).
+Configure `PYTHON_ENTRYPOINT` and `PYTHON_WORKER_ENTRYPOINT` in `.env` (default worker: `celery -A main.celery_app worker --without-gossip --without-mingle --without-heartbeat --loglevel=info`).
 
 ---
 
@@ -22,7 +22,7 @@ Configure `PYTHON_ENTRYPOINT` and `PYTHON_WORKER_ENTRYPOINT` in `.env` (default 
 
 | Endpoint | Method | Description |
 |:---|:---:|:---|
-| `/` | `GET` | Service identity, project, revision (`3.0.0`), uptime, and Valkey/PostgreSQL/Celery driver status. |
+| `/` | `GET` | Service identity, project, revision (`3.1.0`), uptime, and Valkey/PostgreSQL/Celery driver status. |
 | `/health` | `GET` | Health check verifying PostgreSQL (`psycopg2`) and Valkey 8.1 (`RESP` client) connectivity (sanitized when `APP_ENV=production`). |
-| `/ready` | `GET` | Readiness probe for Layer 7 boundary routers and gatekeeper upstreams. |
+| `/ready` | `GET` | Readiness probe for Layer 7 `nginx-org-boundary` router upstreams. |
 | `/docs` | `GET` | OpenAPI (Swagger) documentation (automatically disabled when `APP_ENV=production`). |

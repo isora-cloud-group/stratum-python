@@ -1,19 +1,2 @@
-# .cursorrules — Stratum-Python Rules for AI and IDE
-
-# 1. Architectural Guardrails (v3.0.0)
-- Every service in `docker-compose.yml` MUST declare an explicit `profiles:` list (`multi-org`, `multi-org-worker`, `multi-org-dedicated`, `unique-org`, `unique-org-dedicated`, `standalone`). Never reintroduce `all`.
-- Never declare `internal: true` on `external: true` networks (`tenant_network`, `stratum_applications`, `stratum_outbound`).
-- Enforce `driver: bridge`, `internal: true`, `enable_ipv6: false` on `app_internal`; `postgres`, `valkey`, and `worker` in dedicated/standalone modes MUST attach exclusively to `app_internal`.
-- Never attach any container to `stratum_dmz` or publish ports on `0.0.0.0` / `::`. Loopback `127.0.0.1:${APP_LOCAL_PORT}:8000` is allowed ONLY on `app-standalone`.
-- `docker-compose.outbound.yml` attaches ONLY production web services (`app-*`, never workers/engines/`standalone`) to `stratum_outbound`.
-- Dedicated Valkey MUST use `valkey/valkey:8.1-alpine`, `user: "999:1000"`, `read_only: true`, `--aclfile /tmp/users.acl`, `REDISCLI_AUTH` healthcheck, `--maxmemory-policy allkeys-lru`. Never use `:latest` image tags.
-- Enforce `read_only: true`, `no-new-privileges:true`, `cap_drop: [ALL]`, `noexec` `/tmp`, `memswap_limit`, non-root `appuser` (`1000:1000`), and immutable `/app/src` in production (never `:rw` `./src` mounts).
-- Celery workers use `celery -A main.celery_app worker` with `redis>=6.4.0,<9.0.0` and `urllib.parse.quote_plus(CACHE_PASSWORD)`.
-- Describe isolation accurately as Linux kernel network namespaces + `DOCKER-USER` (never "physical isolation"), document Shared Responsibility, and keep `THIRD-PARTY-NOTICES.md` current.
-
-# 2. Metadata & Licensing
-- Product: Stratum Sovereign Multi-Tenant Architecture (Tier 3 Workload v3.0.0).
-- License: Apache License, Version 2.0 (Apache-2.0).
-- Author & Copyright: Sandra Gabriela Puerto Torres (SGPT) / Isora Cloud Group.
-- AI Attribution: Google Antigravity AI · DeepSeek.
-- Motto: "Aislamiento por diseño, no por disciplina".
+# .cursorrules — Stratum-Python
+Read and follow `CLAUDE.md` in the repository root for all architectural, networking, Valkey 8.1 ACL, Celery prefix confinement, 1:1 `.env.example` parity, security hardening, and attribution rules (`v3.1.0`, Apache-2.0).

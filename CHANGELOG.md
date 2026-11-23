@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [3.1.0] - 2026-11-22
+
+### Added
+- **Three Exclusive Modes & Mode-Scoped Workers (`ADR-0006`):** Refactored `docker-compose.yml` to `delegated` (`app-delegated`, `delegated-worker`), `isolated` (`app-isolated`, `isolated-worker`, dedicated `postgres` + `valkey`), and `test` (`app-test` loopback `127.0.0.1:${APP_LOCAL_PORT:-8000}:8000`, `test-worker`). Updated `docker-compose.outbound.yml` with explicit `profiles:` on `app-delegated` / `app-isolated`.
+- **Valkey 8.1 Prefix-Scoped ACLs & Celery Confinement (`src/main.py`):** Added `CACHE_USER` (`REDIS_USERNAME`) and `CACHE_PREFIX` (`REDIS_PREFIX`) authentication/prefixing, Celery `broker_transport_options={"global_keyprefix": CACHE_PREFIX}`, `result_backend_transport_options`, `worker_enable_remote_control=False`, `worker_send_task_events=False`, and worker flags `--without-gossip --without-mingle --without-heartbeat`. Dedicated `valkey` enforces `user default off`, `user healthcheck -@all +ping`, and prefix-scoped app ACL rules.
+- **1:1 Env Parity & Runtime Test Coverage:** Updated `.env.example` (`APP_TEST_NETWORK`, `CACHE_USER`, `CACHE_PREFIX`, `VALKEY_HEALTHCHECK_PASSWORD`, `PYTHON_IMAGE_TAG=3.1.0`), added `AUDITORIA*.md` to `.gitignore`, updated `tests/test_api.py` and `.github/workflows/ci.yml` (`actionlint`, `test` smoke test + Celery task ping over Valkey ACLs).
+
+### Removed
+- Retired legacy profiles (`multi-org*`, `unique-org*`, `standalone`, `all`), `stratum_applications`, and `STRATUM_APPLICATIONS_NETWORK`.
+
+---
+
 ## [3.0.0] - 2026-11-22
 
 ### Added

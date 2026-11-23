@@ -12,8 +12,8 @@
 | Image / Project | Role in `stratum-python` | Upstream License | Commercial Deployment Notes |
 | :--- | :--- | :--- | :--- |
 | **`python:3.12-slim`** | Multi-stage build and hardened runtime base image | **PSF License 2.0** *(on Debian Slim userland)* | Permissive language license; underlying Debian packages carry mixed GPL/LGPL/MIT/BSD licenses. |
-| **`valkey/valkey:8.1-alpine`** | Dedicated in-memory cache & Celery broker (`*-dedicated`, `standalone`) | **BSD-3-Clause** (Linux Foundation) | Permissive OSI license. Replaces source-available Redis >= 7.4 (RSALv2/SSPLv1/AGPLv3). Retain upstream copyright and BSD-3-Clause notices. |
-| **`postgres:16-alpine`** | Dedicated relational persistence (`*-dedicated`, `standalone`) | **PostgreSQL License** (Permissive, MIT/BSD-style) | Permissive OSI license. Retain upstream copyright notice. |
+| **`valkey/valkey:8.1-alpine`** | Dedicated in-memory cache & Celery broker (`isolated`, `test`) | **BSD-3-Clause** (Linux Foundation) | Permissive OSI license. Replaces source-available Redis >= 7.4 (RSALv2/SSPLv1/AGPLv3). Retain upstream copyright and BSD-3-Clause notices. |
+| **`postgres:16-alpine`** | Dedicated relational persistence (`isolated`, `test`) | **PostgreSQL License** (Permissive, MIT/BSD-style) | Permissive OSI license. Retain upstream copyright notice. |
 
 ---
 
@@ -31,7 +31,7 @@
 
 ## 3. Related Stratum Ecosystem Upstream Licenses (Context)
 
-When `stratum-python` operates alongside `stratum-core` or `stratum-org` in `multi-org` / `unique-org`, see the central [`stratum-core/THIRD-PARTY-NOTICES.md`](../stratum-core/THIRD-PARTY-NOTICES.md) for ecosystem-wide notices (including **`mongo:8.0` [SSPL v1 — `[LEGAL-REVIEW-REQUIRED — HIGH]`]**, **`nextcloud:31-apache` [AGPL-3.0]**, and **`sharelatex/sharelatex:5.5.0` [AGPL-3.0]**).
+When `stratum-python` operates alongside `stratum-core` or `stratum-org` in `delegated` / `isolated` modes, see the central [`stratum-core/THIRD-PARTY-NOTICES.md`](../stratum-core/THIRD-PARTY-NOTICES.md) for ecosystem-wide notices (including **`mongo:8.0` [SSPL v1 — `[LEGAL-REVIEW-REQUIRED — HIGH]`]**, **`nextcloud:31-apache` [AGPL-3.0]**, and **`sharelatex/sharelatex:5.5.0` [AGPL-3.0]**).
 
 ---
 

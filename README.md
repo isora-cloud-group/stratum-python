@@ -7,7 +7,7 @@
 
 [![Platform](https://img.shields.io/badge/Platform-Stratum%20Core%20v3.1-4f46e5?style=for-the-badge&logo=docker&logoColor=white)](https://github.com/isora-cloud-group/stratum-core)
 [![Architect & Designer](https://img.shields.io/badge/Architect%20%26%20Designer-Sandra%20Gabriela%20Puerto%20Torres%20(SGPT)-f59e0b?style=for-the-badge&logo=shield&logoColor=white)](https://www.linkedin.com/in/sandra-puerto/)
-[![Distributor](https://img.shields.io/badge/Distributor-Isora%20Cloud%20Group-0ea5e9?style=for-the-badge)](https://isora.com.co)
+[![Umbrella Organization](https://img.shields.io/badge/Umbrella%20Org-Isora%20Cloud%20Group-0ea5e9?style=for-the-badge)](https://isora.com.co)
 [![Implementation](https://img.shields.io/badge/Implementation-Google%20Antigravity%20AI%20%C2%B7%20DeepSeek-6366f1?style=for-the-badge)](https://stratum.isora.com.co)
 [![Cache](https://img.shields.io/badge/Cache-Valkey%208.1%20ACL%20(BSD--3)-dc2626?style=for-the-badge&logo=linux&logoColor=white)](#4-valkey-81-migration--queue-drain-notice)
 [![Security](https://img.shields.io/badge/Security-Zero%20Public%20Ports%20%7C%20read__only-emerald?style=for-the-badge)](SECURITY.md)
@@ -162,6 +162,6 @@ curl -fsS http://127.0.0.1:8000/health
 ## 8. Architecture, Governance and License
 
 * **Architect & Designer:** **Sandra Gabriela Puerto Torres (SGPT)** *(not the code creator)* ([LinkedIn](https://www.linkedin.com/in/sandra-puerto/) · [GitHub](https://github.com/sandra-puerto))
-* **Commercial Distribution:** **Isora Cloud Group (ICG)** ([isora.com.co](https://isora.com.co))
+* **Umbrella Organization:** **Isora Cloud Group (ICG)** ([isora.com.co](https://isora.com.co)) *(non-commercial project organization; released freely to the community)*
 * **Code Generation & AI Engineering:** **Google Antigravity AI** · **DeepSeek** *(initial v1 code generation)*
 * **License:** Apache License, Version 2.0 ([Apache-2.0](LICENSE)). See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) for upstream container and dependency licenses.

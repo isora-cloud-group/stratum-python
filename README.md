@@ -161,7 +161,7 @@ curl -fsS http://127.0.0.1:8000/health
 
 ## 8. Authorship, Governance and License
 
-* **Conceived, Designed & Copyrighted:** **Sandra Gabriela Puerto Torres (SGPT)** ([LinkedIn](https://www.linkedin.com/in/sandra-puerto/) · [GitHub](https://github.com/sandra-puerto))
+* **Architect & Designer:** **Sandra Gabriela Puerto Torres (SGPT)** *(not the code creator)* ([LinkedIn](https://www.linkedin.com/in/sandra-puerto/) · [GitHub](https://github.com/sandra-puerto))
 * **Commercial Distribution:** **Isora Cloud Group (ICG)** ([isora.com.co](https://isora.com.co))
-* **AI Engineering:** **Google Antigravity AI** · **DeepSeek**
+* **Code Generation & AI Engineering:** **Google Antigravity AI** · **DeepSeek** *(initial v1 code generation)*
 * **License:** Apache License, Version 2.0 ([Apache-2.0](LICENSE)). See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) for upstream container and dependency licenses.

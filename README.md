@@ -6,7 +6,7 @@
 > 📖 **[Step-by-Step Operations and Deployment Manual](docs/MANUAL_DE_USO.md)** · 📜 **[Third-Party Notices (Licenses & Redis® Fair Use)](THIRD-PARTY-NOTICES.md)**
 
 [![Platform](https://img.shields.io/badge/Platform-Stratum%20Core%20v3.1-4f46e5?style=for-the-badge&logo=docker&logoColor=white)](https://github.com/isora-cloud-group/stratum-core)
-[![Architect & copyright holder](https://img.shields.io/badge/Architect%20%26%20copyright%20holder-Sandra%20Gabriela%20Puerto%20Torres%20(SGPT)-f59e0b?style=for-the-badge)](https://www.linkedin.com/in/sandra-puerto/)
+[![Architect & Designer](https://img.shields.io/badge/Architect%20%26%20Designer-Sandra%20Gabriela%20Puerto%20Torres%20(SGPT)-f59e0b?style=for-the-badge&logo=shield&logoColor=white)](https://www.linkedin.com/in/sandra-puerto/)
 [![Distributor](https://img.shields.io/badge/Distributor-Isora%20Cloud%20Group-0ea5e9?style=for-the-badge)](https://isora.com.co)
 [![Implementation](https://img.shields.io/badge/Implementation-Google%20Antigravity%20AI%20%C2%B7%20DeepSeek-6366f1?style=for-the-badge)](https://stratum.isora.com.co)
 [![Cache](https://img.shields.io/badge/Cache-Valkey%208.1%20ACL%20(BSD--3)-dc2626?style=for-the-badge&logo=linux&logoColor=white)](#4-valkey-81-migration--queue-drain-notice)
@@ -159,7 +159,7 @@ curl -fsS http://127.0.0.1:8000/health
 
 ---
 
-## 8. Authorship, Governance and License
+## 8. Architecture, Governance and License
 
 * **Architect & Designer:** **Sandra Gabriela Puerto Torres (SGPT)** *(not the code creator)* ([LinkedIn](https://www.linkedin.com/in/sandra-puerto/) · [GitHub](https://github.com/sandra-puerto))
 * **Commercial Distribution:** **Isora Cloud Group (ICG)** ([isora.com.co](https://isora.com.co))
